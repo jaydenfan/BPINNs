@@ -1,0 +1,78 @@
+{
+	"general":{
+		"problem"  : "BlackScholesInv",
+		"case_name": "volcalib",
+		"init"     : "ADAM",
+		"method"   : "SVGD"
+	},
+
+	"num_points":{
+		"sol" : 32,
+		"par" : 16,
+		"bnd" : 16,
+		"pde" : 128
+	},
+
+	"uncertainty":{
+		"sol" : 1.0,
+		"par" : 0.01,
+		"bnd" : 0.5,
+		"pde" : 0.5
+	},
+
+	"architecture":{
+		"activation": "tanh",
+		"n_layers"  : 5,
+		"n_neurons" : 128
+	},
+
+	"losses":{
+		"data_u": "True",
+		"data_f": "True",
+		"data_b": "True",
+		"pde":    "True",
+		"prior":  "True"
+	},
+
+	"loss_weights":{
+		"data_u": 1.0,
+		"data_f": 1.0,
+		"data_b": 1.0,
+		"pde":    5.0,
+		"prior":  0.5
+	},
+
+	"metrics":{
+		"data_u": "True",
+		"data_f": "True",
+		"data_b": "True",
+		"pde":    "True",
+		"prior":  "True"
+	},
+
+	"utils":{
+		"random_seed": 42,
+		"debug_flag" : "False",
+		"save_flag"  : "True",
+		"gen_flag"   : "False"
+	},
+
+	"ADAM_0":{
+		"epochs" : 10000,
+		"burn_in": 8000,
+		"beta_1" : 0.9,
+		"beta_2" : 0.999,
+		"eps"    : 1e-8,
+		"lr"     : 1e-3,
+		"lr_decay": 0.9999,
+		"lr_min"  : 1e-5
+	},
+
+	"SVGD":{
+		"epochs"    : 300,
+		"burn_in"   : 100,
+		"SVGD_N"    : 25,
+		"SVGD_h"    : 5000,
+		"SVGD_eps"  : 1e-5
+	}
+}

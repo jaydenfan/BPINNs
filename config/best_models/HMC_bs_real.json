@@ -1,0 +1,79 @@
+{
+	"general":{
+		"problem"  : "BlackScholesInv",
+		"case_name": "realmarket",
+		"init"     : "ADAM",
+		"method"   : "HMC"
+	},
+
+	"num_points":{
+		"sol" : 64,
+		"par" : 32,
+		"bnd" : 24,
+		"pde" : 128
+	},
+
+	"uncertainty":{
+		"sol" : 0.005,
+		"par" : 0.010,
+		"bnd" : 0.005,
+		"pde" : 0.1
+	},
+
+	"architecture":{
+		"activation": "tanh",
+		"n_layers"  : 4,
+		"n_neurons" : 128
+	},
+
+	"losses":{
+		"data_u": "True",
+		"data_f": "True",
+		"data_b": "True",
+		"pde":    "True",
+		"prior":  "True"
+	},
+
+	"loss_weights":{
+		"data_u": 5.0,
+		"data_f": 3.0,
+		"data_b": 2.0,
+		"pde":    1.0,
+		"prior":  0.05
+	},
+
+	"metrics":{
+		"data_u": "True",
+		"data_f": "True",
+		"data_b": "True",
+		"pde":    "True",
+		"prior":  "True"
+	},
+
+	"utils":{
+		"random_seed": 42,
+		"debug_flag" : "False",
+		"save_flag"  : "True",
+		"gen_flag"   : "False"
+	},
+
+	"ADAM_0":{
+		"epochs" : 15000,
+		"burn_in": 10000,
+		"beta_1" : 0.9,
+		"beta_2" : 0.999,
+		"eps"    : 1e-8,
+		"lr"     : 1e-3,
+		"lr_decay": 0.9999,
+		"lr_min"  : 1e-5
+	},
+
+	"HMC":{
+		"epochs" : 50,
+		"burn_in": 15,
+		"HMC_skip" : 1,
+		"HMC_L"  : 10,
+		"HMC_dt" : 7e-7,
+		"HMC_eta": 1e-2
+	}
+}

@@ -1,0 +1,69 @@
+{
+	"general":{
+		"problem"  : "BlackScholes",
+		"case_name": "call",
+		"init"     : "ADAM",
+		"method"   : "HMC"
+	},
+
+	"num_points":{
+		"sol" : 32,
+		"par" : 0,
+		"bnd" : 32,
+		"pde" : 128
+	},
+
+	"uncertainty":{
+		"sol" : 1.0,
+		"par" : 0.01,
+		"bnd" : 0.5,
+		"pde" : 1.0
+	},
+
+	"architecture":{
+		"activation": "tanh",
+		"n_layers"  : 4,
+		"n_neurons" : 64
+	},
+
+	"losses":{
+		"data_u": "True",
+		"data_f": "False",
+		"data_b": "True",
+		"pde":    "True",
+		"prior":  "True"
+	},
+
+	"metrics":{
+		"data_u": "True",
+		"data_f": "False",
+		"data_b": "True",
+		"pde":    "True",
+		"prior":  "True"
+	},
+
+	"utils":{
+		"random_seed": 42,
+		"debug_flag" : "False",
+		"save_flag"  : "True",
+		"gen_flag"   : "False"
+	},
+
+	"ADAM_0":{
+		"epochs" : 20000,
+        "burn_in": 15000,
+		"beta_1" : 0.9,
+        "beta_2" : 0.999,
+        "eps"    : 1e-8,
+        "lr"     : 1e-3
+	},
+
+	"HMC":{
+		"epochs" : 200,
+		"burn_in": 100,
+		"HMC_skip" : 5,
+		"HMC_L"  : 100,
+		"HMC_dt" : 1e-5,
+		"HMC_eta": 1e-1
+	}
+}
