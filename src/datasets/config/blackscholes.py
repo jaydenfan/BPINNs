@@ -300,7 +300,8 @@ class BlackScholes_RealMarket(BlackScholes1D_Inverse):
         "sigma": 0.20,  # Prior mean for volatility
         "r": 0.03,      # Risk-free rate (China)
         "K": 1.0,       # Normalized (moneyness formulation)
-        "T": 1.1        # Max calendar time (slightly > max tau)
+        "T": 1.1,       # Max calendar time (slightly > max tau)
+        "option_type": "call"  # "call" or "put" for American constraint
     }
     mesh = {
         "mesh_type": "sobol",

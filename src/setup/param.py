@@ -17,7 +17,7 @@ class Param:
         self.utils  = hp["utils"]  # utilities param
         # Loss weights (optional, default to equal weights)
         self.loss_weights = hp.get("loss_weights", {
-            "data_u": 1.0, "data_f": 1.0, "data_b": 1.0, "pde": 1.0, "prior": 1.0
+            "data_u": 1.0, "data_f": 1.0, "data_b": 1.0, "pde": 1.0, "prior": 1.0, "american": 1.0
         })
 
         # if we have some additional parameters from the command-line

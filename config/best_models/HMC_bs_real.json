@@ -17,7 +17,8 @@
 		"sol" : 0.005,
 		"par" : 0.010,
 		"bnd" : 0.005,
-		"pde" : 0.1
+		"pde" : 0.1,
+		"american": 0.01
 	},
 
 	"architecture":{
@@ -31,7 +32,8 @@
 		"data_f": "True",
 		"data_b": "True",
 		"pde":    "True",
-		"prior":  "True"
+		"prior":  "True",
+		"american": "True"
 	},
 
 	"loss_weights":{
@@ -39,7 +41,8 @@
 		"data_f": 3.0,
 		"data_b": 2.0,
 		"pde":    1.0,
-		"prior":  0.05
+		"prior":  0.05,
+		"american": 2.0
 	},
 
 	"metrics":{
@@ -47,7 +50,8 @@
 		"data_f": "True",
 		"data_b": "True",
 		"pde":    "True",
-		"prior":  "True"
+		"prior":  "True",
+		"american": "True"
 	},
 
 	"utils":{
@@ -58,8 +62,8 @@
 	},
 
 	"ADAM_0":{
-		"epochs" : 15000,
-		"burn_in": 10000,
+		"epochs" : 1000,
+		"burn_in": 500,
 		"beta_1" : 0.9,
 		"beta_2" : 0.999,
 		"eps"    : 1e-8,
@@ -73,7 +77,7 @@
 		"burn_in": 15,
 		"HMC_skip" : 1,
 		"HMC_L"  : 10,
-		"HMC_dt" : 7e-7,
+		"HMC_dt" : 6e-7,
 		"HMC_eta": 1e-2
 	}
 }

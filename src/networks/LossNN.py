@@ -21,7 +21,7 @@ class LossNN(PhysNN):
         self.keys   = [k for k,v in  par.losses.items() if v]
         self.vars   = par.uncertainty
         # Loss weights: default to 1.0 if not specified in config
-        default_weights = {"data_u": 1.0, "data_f": 1.0, "data_b": 1.0, "pde": 1.0, "prior": 1.0}
+        default_weights = {"data_u": 1.0, "data_f": 1.0, "data_b": 1.0, "pde": 1.0, "prior": 1.0, "american": 1.0}
         self.loss_weights = getattr(par, 'loss_weights', default_weights)
 
     @staticmethod
@@ -71,6 +71,24 @@ class LossNN(PhysNN):
         log_res = self.__normal_loglikelihood(mse, inputs.shape[0], log_var)
         return mse, log_res
 
+    def __loss_american(self, data):
+        """
+        American option early exercise penalty.
+
+        Evaluates V >= payoff constraint on PDE collocation points.
+        Penalty = mean(ReLU(payoff - V)^2), treated as a likelihood term.
+
+        Uses the same collocation points as PDE loss (dom_pde),
+        since the constraint must hold everywhere in the domain.
+        """
+        inputs = self.tf_convert(data["dom"])
+        u, f = self.forward(inputs)
+        penalty = self.pinn.comp_american_penalty(inputs, u)
+        mse = self.__mse(penalty)
+        log_var = tf.math.log(1/self.vars.get("american", 0.01)**2)
+        log_res = self.__normal_loglikelihood(mse, inputs.shape[0], log_var)
+        return mse, log_res
+
     def __loss_prior(self):
         """ Prior for neural network parameters, assuming them to be distributed as a gaussian N(0,stddev^2) """
         theta = Theta(self.model.trainable_variables)
@@ -82,11 +100,12 @@ class LossNN(PhysNN):
     def __compute_loss(self, dataset, keys, full_loss = True):
         """ Computation of the losses listed keys """
         pst, llk = dict(), dict()
-        if "data_u" in keys: pst["data_u"], llk["data_u"] = self.__loss_data_u(dataset.data_sol)
-        if "data_f" in keys: pst["data_f"], llk["data_f"] = self.__loss_data_f(dataset.data_par)
-        if "data_b" in keys: pst["data_b"], llk["data_b"] = self.__loss_data_b(dataset.data_bnd)
-        if "prior"  in keys: pst["prior"],  llk["prior"]  = self.__loss_prior()
-        if "pde"    in keys: pst["pde"], llk["pde"] = self.__loss_residual(dataset.data_pde) if full_loss else (0.0, 0.0)
+        if "data_u"   in keys: pst["data_u"],   llk["data_u"]   = self.__loss_data_u(dataset.data_sol)
+        if "data_f"   in keys: pst["data_f"],   llk["data_f"]   = self.__loss_data_f(dataset.data_par)
+        if "data_b"   in keys: pst["data_b"],   llk["data_b"]   = self.__loss_data_b(dataset.data_bnd)
+        if "prior"    in keys: pst["prior"],    llk["prior"]    = self.__loss_prior()
+        if "pde"      in keys: pst["pde"],      llk["pde"]      = self.__loss_residual(dataset.data_pde) if full_loss else (0.0, 0.0)
+        if "american" in keys: pst["american"], llk["american"] = self.__loss_american(dataset.data_pde) if full_loss else (0.0, 0.0)
         return pst, llk
 
     def metric_total(self, dataset, full_loss = True):

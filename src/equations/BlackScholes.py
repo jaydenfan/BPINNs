@@ -104,12 +104,18 @@ class BlackScholesInverse(Equation):
     observed option prices. The network outputs both V and σ.
 
     PDE: ∂V/∂t + 0.5*σ(S,t)²*S²*∂²V/∂S² + r*S*∂V/∂S - r*V = 0
+
+    Supports American option constraint: V(S,t) ≥ payoff(S)
     """
 
     def __init__(self, par):
         super().__init__(par)
         # For inverse problem, sigma is unknown, only r is given
         self.phys_coeff = par.physics["r"]
+        # Option type for American constraint: "call" or "put"
+        self.option_type = par.physics.get("option_type", "call")
+        # Strike in normalized formulation (K=1 for moneyness)
+        self.K = par.physics.get("K", 1.0)
 
     @property
     def phys_coeff(self):
@@ -178,3 +184,59 @@ class BlackScholesInverse(Equation):
         residual = residual / char_scale
 
         return residual
+
+    def comp_payoff(self, S):
+        """
+        Compute the intrinsic payoff for early exercise constraint.
+
+        For moneyness formulation (K=1):
+          Call: max(S - 1, 0)
+          Put:  max(1 - S, 0)
+
+        Args:
+            S: (N, 1) tensor of asset prices (or moneyness)
+
+        Returns:
+            payoff: (N, 1) tensor
+        """
+        K = self.K
+        if self.option_type == "put":
+            return tf.maximum(K - S, 0.0)
+        else:  # call
+            return tf.maximum(S - K, 0.0)
+
+    def comp_american_penalty(self, inputs, out_sol):
+        """
+        Compute American option early exercise penalty.
+
+        Penalty = ReLU(payoff - V)^2
+        This is zero when V >= payoff (constraint satisfied),
+        and positive when V < payoff (violation).
+
+        The penalty is denormalized to physical scale before computing
+        the violation, ensuring correct comparison.
+
+        Args:
+            inputs: (N, 2) tensor [S, t]
+            out_sol: (N, 1) normalized network output for V
+
+        Returns:
+            penalty: (N, 1) tensor of per-point penalties
+        """
+        S = inputs[:, 0:1]
+
+        # Denormalize V to physical scale
+        V_std = tf.cast(self.norm["V_std"], tf.float32)
+        V_mean = tf.cast(self.norm["V_mean"], tf.float32)
+        V_phys = out_sol * V_std + V_mean
+
+        # Compute payoff
+        payoff = self.comp_payoff(S)
+
+        # Violation: how much V is below payoff
+        violation = tf.maximum(payoff - V_phys, 0.0)
+
+        # Normalize violation by V_std for consistent loss scale
+        penalty = violation / tf.maximum(V_std, 1e-8)
+
+        return penalty
