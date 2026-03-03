@@ -26,4 +26,8 @@ class PhysNN(CoreNN):
         u_tilde = super(PhysNN, self).forward(inputs)
         u = u_tilde[:,:self.n_out_sol]
         f = u_tilde[:,self.n_out_sol:]
+        # Apply hard-constraint output transform when equation defines one
+        # (e.g. American option: V = payoff + softplus(ũ))
+        if hasattr(self.pinn, 'transform_output'):
+            u = self.pinn.transform_output(u, inputs)
         return u, f

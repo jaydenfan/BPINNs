@@ -33,17 +33,17 @@ class BlackScholes1D_Forward(BlackScholes):
     Output: V - option price
     No parameter field (sigma is known)
     """
-    problem = "BlackScholes"
+    problem  = "BlackScholes"
     inv_flag = False
     # Physical domain dimensions
     phys_dom = {
-        "n_input": 2,      # S, t
-        "n_out_sol": 1,    # V (option price)
-        "n_out_par": 0     # No parameter field
+        "n_input":   2,   # S, t
+        "n_out_sol": 1,   # V (option price)
+        "n_out_par": 0    # No parameter field
     }
     # Computational domain dimensions
     comp_dom = {
-        "n_input": 2,
+        "n_input":   2,
         "n_out_sol": 1,
         "n_out_par": 0
     }
@@ -58,17 +58,42 @@ class BlackScholes1D_Inverse(BlackScholes):
     Output: V - option price
     Parameter field: σ(S, t) - local volatility surface
     """
-    problem = "BlackScholesInv"
+    problem  = "BlackScholesInv"
     inv_flag = True
     # Physical domain dimensions
     phys_dom = {
-        "n_input": 2,      # S, t
-        "n_out_sol": 1,    # V (option price)
-        "n_out_par": 1     # σ (volatility field)
+        "n_input":   2,   # S, t
+        "n_out_sol": 1,   # V (option price)
+        "n_out_par": 1    # σ (volatility field)
     }
     # Computational domain dimensions
     comp_dom = {
-        "n_input": 2,
+        "n_input":   2,
         "n_out_sol": 1,
         "n_out_par": 1
+    }
+
+
+@dataclass
+class BlackScholes1D_AmericanForward(BlackScholes):
+    """
+    American option forward problem template
+
+    Input:  (S, t) - asset price (or moneyness) and calendar time
+    Output: V      - option price (hard-constrained to V >= payoff)
+    No parameter field (σ is a known constant)
+    """
+    problem  = "BlackScholesAmerican"
+    inv_flag = False
+    # Physical domain dimensions
+    phys_dom = {
+        "n_input":   2,   # S (moneyness), t
+        "n_out_sol": 1,   # V (option price)
+        "n_out_par": 0    # no unknown parameter field
+    }
+    # Computational domain dimensions
+    comp_dom = {
+        "n_input":   2,
+        "n_out_sol": 1,
+        "n_out_par": 0
     }

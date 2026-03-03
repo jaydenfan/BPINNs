@@ -30,8 +30,8 @@ class ADAM(Algorithm):
 
     def sample_theta(self, theta_0):
         """ Samples one parameter vector given its previous value """
-        full_loss  = self.curr_ep > self.burn_in
-        grad_theta = self.model.grad_loss(self.data_batch, full_loss)
+        self._full_loss = self.curr_ep > self.burn_in   # shared with __update_history
+        grad_theta = self.model.grad_loss(self.data_batch, self._full_loss)
         theta = theta_0.copy()
 
         current_lr = self.__current_lr()

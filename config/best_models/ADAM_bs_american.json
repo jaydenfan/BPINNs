@@ -1,0 +1,73 @@
+{
+	"general":{
+		"problem"  : "BlackScholesAmerican",
+		"case_name": "americanput",
+		"init"     : "",
+		"method"   : "ADAM"
+	},
+
+	"num_points":{
+		"sol" : 64,
+		"par" : 0,
+		"bnd" : 30,
+		"pde" : 128
+	},
+
+	"uncertainty":{
+		"sol"            : 0.005,
+		"par"            : 0.010,
+		"bnd"            : 0.005,
+		"pde"            : 0.10,
+		"complementarity": 0.05
+	},
+
+	"architecture":{
+		"activation": "tanh",
+		"n_layers"  : 4,
+		"n_neurons" : 64
+	},
+
+	"losses":{
+		"data_u"         : "True",
+		"data_f"         : "False",
+		"data_b"         : "True",
+		"pde"            : "True",
+		"prior"          : "True",
+		"complementarity": "True"
+	},
+
+	"loss_weights":{
+		"data_u"         : 5.0,
+		"data_b"         : 4.0,
+		"pde"            : 1.0,
+		"prior"          : 0.05,
+		"complementarity": 2.0
+	},
+
+	"metrics":{
+		"data_u"         : "True",
+		"data_f"         : "False",
+		"data_b"         : "True",
+		"pde"            : "True",
+		"prior"          : "True",
+		"complementarity": "True"
+	},
+
+	"utils":{
+		"random_seed": 42,
+		"debug_flag" : "False",
+		"save_flag"  : "True",
+		"gen_flag"   : "False"
+	},
+
+	"ADAM":{
+		"epochs" : 5000,
+		"burn_in": 2000,
+		"beta_1" : 0.9,
+		"beta_2" : 0.999,
+		"eps"    : 1e-8,
+		"lr"     : 1e-3,
+		"lr_decay": 0.9998,
+		"lr_min"  : 1e-5
+	}
+}

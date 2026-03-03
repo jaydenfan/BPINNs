@@ -9,13 +9,17 @@ class Algorithm(ABC):
     Template for training
     """
     def __init__(self, bayes_nn, param_method, debug_flag):
-        
-        self.t0 = time.time() 
+
+        self.t0 = time.time()
         self.model  = bayes_nn
         self.params = param_method
         self.epochs = self.params["epochs"]
         self.debug_flag = debug_flag
         self.curr_ep = 0
+        # Whether to include PDE/complementarity in the current step.
+        # Subclasses (ADAM) override this per-step to keep metrics
+        # consistent with what is actually being trained.
+        self._full_loss = True
 
     def compute_time(self):
         training_time  = time.time() - self.t0
@@ -85,8 +89,11 @@ class Algorithm(ABC):
     def __update_history(self, new_theta, svgd_flag = False):
         # Saving new theta
         self.model.nn_params = new_theta if not svgd_flag else new_theta[-1]
-        # Computing History
-        pst, llk = self.model.metric_total(self.data_batch)
+        # Use the same full_loss flag as the current training step so that
+        # the tracked metrics always reflect what is actually being trained.
+        # (During ADAM burn-in, _full_loss=False: PDE/complementarity are
+        # excluded from both training and metrics, keeping the curve smooth.)
+        pst, llk = self.model.metric_total(self.data_batch, self._full_loss)
         self.model.loss_step((pst,llk))
 
     @abstractmethod

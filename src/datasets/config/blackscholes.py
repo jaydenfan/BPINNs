@@ -1,7 +1,8 @@
-from ..template import BlackScholes1D_Forward, BlackScholes1D_Inverse
+from ..template import BlackScholes1D_Forward, BlackScholes1D_Inverse, BlackScholes1D_AmericanForward
 from dataclasses import dataclass
 import numpy as np
 from scipy.stats import norm
+import os
 
 def black_scholes_call(S, t, K, T, r, sigma):
     """
@@ -337,5 +338,252 @@ class BlackScholes_RealMarket(BlackScholes1D_Inverse):
             """Volatility field (constant prior for fallback)"""
             m = x[0]
             return [np.full_like(m, sigma)]
+
+        return {"u": u_func, "f": f_func}
+
+
+# ---------------------------------------------------------------------------
+# Helper: CRR binomial tree for American option pricing
+# ---------------------------------------------------------------------------
+
+def _crr_american(S, K, tau, r, sigma, option_type="put", N=150):
+    """
+    Price a single American option via the CRR binomial tree.
+
+    Args:
+        S          : spot price (or moneyness when K=1)
+        K          : strike price (1.0 in moneyness formulation)
+        tau        : time to maturity (years), tau = T - t
+        r          : risk-free rate
+        sigma      : volatility
+        option_type: "put" or "call"
+        N          : number of time steps
+
+    Returns:
+        Scalar option price.
+    """
+    if tau <= 1e-10:
+        if option_type == "put":
+            return float(max(K - S, 0.0))
+        return float(max(S - K, 0.0))
+
+    dt   = tau / N
+    u    = np.exp(sigma * np.sqrt(dt))
+    d    = 1.0 / u
+    p    = (np.exp(r * dt) - d) / (u - d)
+    disc = np.exp(-r * dt)
+
+    # Terminal asset prices at each node
+    j  = np.arange(N + 1, dtype=np.float64)
+    ST = S * (d ** (N - j)) * (u ** j)
+
+    # Terminal payoffs
+    if option_type == "put":
+        V = np.maximum(K - ST, 0.0)
+    else:
+        V = np.maximum(ST - K, 0.0)
+
+    # Backward induction with early exercise
+    for i in range(N - 1, -1, -1):
+        j_i  = np.arange(i + 1, dtype=np.float64)
+        S_ij = S * (d ** (i - j_i)) * (u ** j_i)
+        V    = disc * (p * V[1:i + 2] + (1.0 - p) * V[0:i + 1])
+        if option_type == "put":
+            V = np.maximum(V, np.maximum(K - S_ij, 0.0))
+        else:
+            V = np.maximum(V, np.maximum(S_ij - K, 0.0))
+
+    return float(V[0])
+
+
+def _crr_american_grid(m_arr, t_arr, K, T, r, sigma, option_type="put", N=150):
+    """
+    Vectorised wrapper: compute American option price for arrays of
+    moneyness m and calendar time t.
+
+    t is calendar time (t=T at maturity).  Remaining time = T - t.
+    """
+    m_flat   = np.asarray(m_arr, dtype=np.float64).ravel()
+    t_flat   = np.asarray(t_arr, dtype=np.float64).ravel()
+    tau_flat = T - t_flat          # remaining time to maturity
+    prices   = np.empty(len(m_flat), dtype=np.float64)
+
+    for i, (m_i, tau_i) in enumerate(zip(m_flat, tau_flat)):
+        prices[i] = _crr_american(m_i, K, tau_i, r, sigma, option_type, N)
+
+    return prices.reshape(np.asarray(m_arr).shape)
+
+
+# ---------------------------------------------------------------------------
+# American Put – Forward Problem Configuration
+# ---------------------------------------------------------------------------
+
+@dataclass
+class BlackScholes_AmericanPut(BlackScholes1D_AmericanForward):
+    """
+    American Put Option – Forward Problem
+
+    Given KNOWN volatility σ = 0.30 and interest rate r = 0.05, solve for
+    the option price V(m, t) that satisfies the Black-Scholes free-boundary
+    PDE (LCP formulation):
+
+        ∂V/∂t + 0.5 σ² m² ∂²V/∂m² + r m ∂V/∂m − r V ≤ 0
+        V(m, t) ≥ max(1 − m, 0)
+        (LV) · (V − payoff) = 0
+
+    Here m = S/K is moneyness (K = 1 in this formulation).
+
+    Training data is generated from the CRR binomial tree, which provides
+    the reference American put price at arbitrary (m, t) points.
+
+    Hard constraint (PhysNN output transform):
+        V_norm = payoff_norm(m) + softplus(ũ(m, t))
+    enforces V ≥ payoff analytically.
+
+    Soft complementarity penalty (LossNN 'complementarity' key):
+        penalty = LV_norm · (V_norm − payoff_norm)  →  0
+
+    Domain:
+        m ∈ [0.70, 1.30]   (moneyness, K = 1)
+        t ∈ [0.0,  1.0]    (calendar time; t = T = 1.0 at maturity)
+    """
+    name    = "BlackScholes_AmericanPut"
+    physics = {
+        "sigma":       0.30,   # known volatility (30 %)
+        "r":           0.05,   # risk-free rate (5 %)
+        "K":           1.0,    # strike = 1 (moneyness formulation)
+        "T":           1.0,    # maturity (1 year)
+        "option_type": "put"
+    }
+    mesh = {
+        "mesh_type": "sobol",
+        "test_res":   64,
+        "inner_res": 128,
+        "outer_res":   8
+    }
+    # Domain: (moneyness, calendar time t)
+    domains = {
+        "sol": [[(0.70, 1.30), (0.0, 1.0)]],
+        "par": [[(0.70, 1.30), (0.0, 1.0)]],   # not used (n_out_par=0)
+        "full":  [(0.70, 1.30), (0.0, 1.0)]
+    }
+
+    @property
+    def values(self):
+        sigma       = self.physics["sigma"]
+        r           = self.physics["r"]
+        K           = self.physics["K"]
+        T           = self.physics["T"]
+        option_type = self.physics["option_type"]
+
+        def u_func(x):
+            """
+            American put price V(m, t) from CRR binomial tree.
+            x[0] = moneyness array, x[1] = calendar-time array.
+            """
+            m, t = np.asarray(x[0]), np.asarray(x[1])
+            V = _crr_american_grid(m, t, K, T, r, sigma, option_type)
+            return [V]
+
+        def f_func(x):
+            """
+            Constant volatility field (used only for normalization statistics;
+            not fitted during training since n_out_par = 0).
+            """
+            m = np.asarray(x[0])
+            return [np.full_like(m, sigma, dtype=np.float64)]
+
+        return {"u": u_func, "f": f_func}
+
+
+# ---------------------------------------------------------------------------
+# Helper: read σ and T_max from pre-generated market metadata
+# ---------------------------------------------------------------------------
+
+def _read_american_meta(key, default):
+    """
+    Read a scalar value from BlackScholes_AmericanCall_Real/metadata.txt.
+    Returns `default` if the file does not exist (data not yet generated).
+    """
+    meta_path = os.path.join(
+        os.path.dirname(__file__), '..', '..', '..', 'data',
+        'BlackScholesAmerican', 'BlackScholes_AmericanCall_Real', 'metadata.txt')
+    try:
+        with open(meta_path) as fh:
+            for line in fh:
+                if line.startswith(f"{key}:"):
+                    return float(line.split(':', 1)[1].strip())
+    except FileNotFoundError:
+        pass
+    return default
+
+
+# Read once at import time (after data_market.py --problem american_forward has run)
+_amer_sigma = _read_american_meta('mean_IV', default=0.30)
+_amer_T_max = _read_american_meta('T_max',   default=1.10)
+
+
+# ---------------------------------------------------------------------------
+# American Call Forward Problem – Real Market Data Configuration
+# ---------------------------------------------------------------------------
+
+@dataclass
+class BlackScholes_AmericanCall_Real(BlackScholes1D_AmericanForward):
+    """
+    American Call Option – Forward Problem with real INE crude oil option data.
+
+    The network solves the Black-Scholes free-boundary problem:
+        ∂V/∂t + 0.5σ²m²∂²V/∂m² + rm∂V/∂m - rV ≤ 0
+        V(m,t) ≥ max(m - 1, 0)
+        LV · (V - payoff) = 0
+
+    using the mean implied volatility from the INE market as the KNOWN σ.
+    Training targets are real option prices (normalised by strike).
+
+    Data must be generated first:
+        python src/data_market.py --source tushare --problem american_forward
+
+    σ and T_max are read from data/BlackScholesAmerican/
+        BlackScholes_AmericanCall_Real/metadata.txt at import time.
+    """
+    name    = "BlackScholes_AmericanCall_Real"
+    physics = {
+        "sigma":        _amer_sigma,   # mean IV from market (read from metadata)
+        "r":            0.03,          # China risk-free rate
+        "K":            1.0,           # moneyness formulation
+        "T":            _amer_T_max,   # T_max from market data
+        "option_type":  "call",
+        "futures_model": True          # Black (1976) PDE: no drift term for futures
+    }
+    mesh = {
+        "mesh_type": "sobol",
+        "test_res":   64,
+        "inner_res": 128,
+        "outer_res":   8
+    }
+    domains = {
+        "sol": [[(0.85, 1.15), (0.0, _amer_T_max)]],
+        "par": [[(0.85, 1.15), (0.0, _amer_T_max)]],
+        "full":  [(0.85, 1.15), (0.0, _amer_T_max)]
+    }
+
+    @property
+    def values(self):
+        """
+        Fallback analytical values (only used if gen_flag=True).
+        For real market data keep gen_flag=False in the config JSON.
+        """
+        sigma = self.physics["sigma"]
+        r     = self.physics["r"]
+        K     = self.physics["K"]
+        T     = self.physics["T"]
+
+        def u_func(x):
+            m, t = np.asarray(x[0]), np.asarray(x[1])
+            return [black_scholes_call(m, t, K, T, r, sigma)]
+
+        def f_func(x):
+            m = np.asarray(x[0])
+            return [np.full_like(m, sigma, dtype=np.float64)]
 
         return {"u": u_func, "f": f_func}

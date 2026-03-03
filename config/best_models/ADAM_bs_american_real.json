@@ -1,0 +1,71 @@
+{
+	"general":{
+		"problem"  : "BlackScholesAmerican",
+		"case_name": "americanreal",
+		"init"     : "",
+		"method"   : "ADAM"
+	},
+
+	"num_points":{
+		"sol" : 50,
+		"par" : 0,
+		"bnd" : 24,
+		"pde" : 128
+	},
+
+	"uncertainty":{
+		"sol" : 0.020,
+		"par" : 0.010,
+		"bnd" : 0.010,
+		"pde" : 0.10
+	},
+
+	"architecture":{
+		"activation": "tanh",
+		"n_layers"  : 4,
+		"n_neurons" : 64
+	},
+
+	"losses":{
+		"data_u"         : "True",
+		"data_f"         : "False",
+		"data_b"         : "True",
+		"pde"            : "True",
+		"prior"          : "True",
+		"complementarity": "False"
+	},
+
+	"loss_weights":{
+		"data_u" : 8.0,
+		"data_b" : 3.0,
+		"pde"    : 0.3,
+		"prior"  : 0.05
+	},
+
+	"metrics":{
+		"data_u"         : "True",
+		"data_f"         : "False",
+		"data_b"         : "True",
+		"pde"            : "True",
+		"prior"          : "True",
+		"complementarity": "False"
+	},
+
+	"utils":{
+		"random_seed": 42,
+		"debug_flag" : "False",
+		"save_flag"  : "True",
+		"gen_flag"   : "False"
+	},
+
+	"ADAM":{
+		"epochs"  : 5000,
+		"burn_in" : 0,
+		"beta_1"  : 0.9,
+		"beta_2"  : 0.999,
+		"eps"     : 1e-8,
+		"lr"      : 1e-3,
+		"lr_decay": 0.9997,
+		"lr_min"  : 1e-5
+	}
+}

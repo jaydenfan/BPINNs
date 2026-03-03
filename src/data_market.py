@@ -21,6 +21,11 @@ from scipy.optimize import brentq
 DATA_DIR = os.path.join(os.path.dirname(__file__), '..', 'data',
                         'BlackScholesInv', 'BlackScholes_RealMarket')
 
+# Data directory for American call forward problem
+AMERICAN_DATA_DIR = os.path.join(os.path.dirname(__file__), '..', 'data',
+                                 'BlackScholesAmerican',
+                                 'BlackScholes_AmericanCall_Real')
+
 
 def bs_call_price(S, K, tau, r, sigma):
     """Black-Scholes call price."""
@@ -71,15 +76,21 @@ def _retry_with_backoff(func, max_retries=5, initial_delay=2.0):
             last_exception = e
             error_msg = str(e).lower()
 
-            # Check if it's a rate limit error
-            if 'rate' in error_msg or 'limit' in error_msg or 'too many' in error_msg:
+            # Retryable: rate-limit errors AND transient network errors
+            # (ChunkedEncodingError, ProtocolError, ConnectionError, timeout …)
+            _network_keywords = ('rate', 'limit', 'too many',
+                                 'connection', 'chunk', 'protocol',
+                                 'timeout', 'broken', 'reset', 'eof')
+            if any(kw in error_msg for kw in _network_keywords):
                 if attempt < max_retries - 1:
-                    print(f"Rate limited. Waiting {delay:.1f}s before retry ({attempt + 1}/{max_retries})...")
+                    print(f"Transient error ({type(e).__name__}). "
+                          f"Waiting {delay:.1f}s before retry "
+                          f"({attempt + 1}/{max_retries})...")
                     time.sleep(delay)
                     delay *= 2  # Exponential backoff
                 continue
             else:
-                # Non-rate-limit error, don't retry
+                # Unrecognised error — propagate immediately
                 raise e
 
     raise last_exception
@@ -307,7 +318,8 @@ def load_from_csv(csv_path: str) -> dict:
     return data
 
 
-def fetch_from_tushare(token: str = None, trade_date: str = None, n_days: int = 10) -> dict:
+def fetch_from_tushare(token: str = None, trade_date: str = None, n_days: int = 10,
+                       max_retries: int = 5) -> dict:
     """
     从 tushare 获取 INE 原油期权数据（支持多交易日聚合）。
 
@@ -368,24 +380,38 @@ def fetch_from_tushare(token: str = None, trade_date: str = None, n_days: int = 
 
         # 获取原油期货主力合约价格作为标的价格
         # 使用 fut_daily 获取 SC 主力连续合约
-        fut_df = pro.fut_daily(ts_code='SC.INE', trade_date=td)
-        if fut_df.empty:
-            # 尝试获取任意 SC 合约的价格
-            fut_df = pro.fut_daily(exchange='INE', trade_date=td)
-            if not fut_df.empty:
-                fut_df = fut_df[fut_df['ts_code'].str.startswith('SC')]
+        try:
+            fut_df = _retry_with_backoff(
+                lambda: pro.fut_daily(ts_code='SC.INE', trade_date=td), max_retries)
+            if fut_df.empty:
+                # 尝试获取任意 SC 合约的价格
+                fut_df = _retry_with_backoff(
+                    lambda: pro.fut_daily(exchange='INE', trade_date=td), max_retries)
+                if not fut_df.empty:
+                    fut_df = fut_df[fut_df['ts_code'].str.startswith('SC')]
                 # 取成交量最大的合约作为主力
                 if not fut_df.empty:
                     fut_df = fut_df.sort_values('vol', ascending=False).head(1)
+        except Exception as e:
+            print(f"\n  Warning: 获取 {td} 期货价格失败（已重试）: {e}")
+            time.sleep(2.0)
+            continue
 
         if fut_df.empty:
             continue
 
         spot_price = fut_df['close'].iloc[0]
 
-        # 获取当日 INE 期权行情
+        # 获取当日 INE 期权行情（加重试，防止连接中断）
         time.sleep(0.3)
-        opt_daily = pro.opt_daily(trade_date=td, exchange='INE')
+        def _get_opt_daily():
+            return pro.opt_daily(trade_date=td, exchange='INE')
+        try:
+            opt_daily = _retry_with_backoff(_get_opt_daily, max_retries)
+        except Exception as e:
+            print(f"\n  Warning: 获取 {td} 期权行情失败（已重试）: {e}")
+            time.sleep(2.0)
+            continue
         if opt_daily.empty:
             continue
 
@@ -707,10 +733,18 @@ def main():
         help="Tushare API token (optional, has default)"
     )
     parser.add_argument(
+        "--problem",
+        type=str,
+        choices=["inverse", "american_forward"],
+        default="inverse",
+        help="Problem type: 'inverse' (volatility calibration) or "
+             "'american_forward' (PDE-constrained price surface fitting)"
+    )
+    parser.add_argument(
         "--output_dir",
         type=str,
         default=None,
-        help="Output directory for .npy files (default: data/BlackScholesInv/BlackScholes_RealMarket/)"
+        help="Output directory for .npy files (default depends on --problem)"
     )
     parser.add_argument(
         "--r",
@@ -742,7 +776,8 @@ def main():
         print("从 tushare 获取 INE 原油期权数据...")
         data = fetch_from_tushare(token=args.tushare_token,
                                   trade_date=args.trade_date,
-                                  n_days=args.n_days)
+                                  n_days=args.n_days,
+                                  max_retries=args.max_retries)
     else:  # csv
         if args.csv_path is None:
             raise ValueError("--csv_path is required when source=csv")
@@ -750,11 +785,176 @@ def main():
         data = load_from_csv(args.csv_path)
 
     # Preprocess and save
-    output_dir = args.output_dir if args.output_dir else DATA_DIR
-    preprocess_data(data, output_dir, args.r)
+    if args.problem == "american_forward":
+        output_dir = args.output_dir if args.output_dir else AMERICAN_DATA_DIR
+        preprocess_american_forward(data, output_dir, args.r)
+    else:  # inverse (volatility calibration)
+        output_dir = args.output_dir if args.output_dir else DATA_DIR
+        preprocess_data(data, output_dir, args.r)
 
     print(f"\nData saved to: {output_dir}")
     print("You can now run training with: python src/main.py")
+
+
+# ---------------------------------------------------------------------------
+# American Option Forward Problem: data preprocessing
+# ---------------------------------------------------------------------------
+
+def _generate_american_boundary(n_points, moneyness_range, t_range, r, T_max):
+    """
+    Boundary conditions for American call option (moneyness formulation, K=1).
+
+    Three boundaries:
+      1. t = T_max (maturity)  : V = max(m - 1, 0)        [call payoff]
+      2. m = m_min (deep OTM)  : V = 0
+      3. m = m_max (deep ITM)  : V ≈ m - exp(-r*(T_max-t)) [intrinsic, always exercise]
+    """
+    n_each = n_points // 3
+    m_min, m_max = moneyness_range
+    t_lo,  t_hi  = t_range
+
+    # --- Boundary 1: maturity ---
+    m1 = np.linspace(m_min, m_max, n_each)
+    t1 = np.full(n_each, T_max)
+    v1 = np.maximum(m1 - 1.0, 0.0)
+
+    # --- Boundary 2: deep OTM call (m = m_min) ---
+    m2 = np.full(n_each, m_min)
+    t2 = np.linspace(t_lo, t_hi, n_each)
+    v2 = np.zeros(n_each)
+
+    # --- Boundary 3: deep ITM call (m = m_max) ---
+    m3 = np.full(n_each, m_max)
+    t3 = np.linspace(t_lo, t_hi, n_each)
+    v3 = m3 - np.exp(-r * (T_max - t3))   # continuous exercise lower bound
+
+    dom_bnd = np.column_stack([np.concatenate([m1, m2, m3]),
+                               np.concatenate([t1, t2, t3])])
+    sol_bnd = np.concatenate([v1, v2, v3]).reshape(-1, 1)
+    return dom_bnd, sol_bnd
+
+
+def preprocess_american_forward(data, save_path=None, r=0.03):
+    """
+    Preprocess market option data for the American call forward problem and
+    save as .npy files for BPINNs.
+
+    Differences from preprocess_data() (inverse problem):
+      - par_train / par_test store the CONSTANT mean IV (σ is known in forward problem)
+      - Boundary conditions use the American call payoff
+      - Saved to BlackScholesAmerican/BlackScholes_AmericanCall_Real/
+
+    Processing steps:
+      1. Normalise S → moneyness (S/K),  V → V/K
+      2. Convert tau → t = T_max - tau
+      3. Split 60% train / 20% test-sol / 20% test-par
+      4. Generate Sobol PDE collocation points
+      5. Generate boundary conditions
+      6. Save all arrays + metadata
+
+    Args:
+        data    : dict with keys S, tau, K, V, IV, moneyness
+        save_path: directory for .npy output (default: AMERICAN_DATA_DIR)
+        r       : risk-free rate
+
+    Returns:
+        dict of all saved arrays, plus 'mean_IV' and 'T_max'
+    """
+    if save_path is None:
+        save_path = AMERICAN_DATA_DIR
+    os.makedirs(save_path, exist_ok=True)
+
+    moneyness = data['moneyness']
+    tau       = data['tau']
+    K         = data['K']
+    V         = data['V']
+    IV        = data['IV']
+
+    # --- 1. Normalise option price by strike ---
+    V_norm = V / K
+
+    # --- 2. Convert tau → calendar time t (t=T_max at maturity) ---
+    T_max = float(tau.max() * 1.1)
+    t     = T_max - tau
+
+    # --- 3. Train / test split ---
+    dom      = np.column_stack([moneyness, t])   # (N, 2)
+    sol      = V_norm.reshape(-1, 1)              # (N, 1)
+    mean_IV  = float(IV.mean())
+
+    n        = len(moneyness)
+    idx      = np.random.permutation(n)
+    n_train  = int(0.6 * n)
+    n_param  = int(0.2 * n)
+
+    train_idx = idx[:n_train]
+    param_idx = idx[n_train:n_train + n_param]
+    test_idx  = idx[n_train + n_param:]
+
+    dom_sol   = dom[train_idx]
+    sol_train = sol[train_idx]
+
+    # par_train: constant mean IV (σ known), just for normalisation housekeeping
+    dom_par   = dom[param_idx]
+    par_train = np.full((len(param_idx), 1), mean_IV, dtype=np.float32)
+
+    dom_test  = dom[test_idx]
+    sol_test  = sol[test_idx]
+    par_test  = np.full((len(test_idx),  1), mean_IV, dtype=np.float32)
+
+    # --- 4. Sobol PDE collocation points ---
+    m_range = (0.85, 1.15)
+    t_range = (0.0,  T_max)
+    dom_pde = generate_pde_collocation(256, m_range, t_range)
+
+    # --- 5. Boundary conditions (American call) ---
+    dom_bnd, sol_bnd = _generate_american_boundary(
+        n_points=48, moneyness_range=m_range, t_range=t_range, r=r, T_max=T_max)
+
+    # --- 6. Save ---
+    output = {
+        'dom_sol':   dom_sol,
+        'sol_train': sol_train,
+        'dom_par':   dom_par,
+        'par_train': par_train,
+        'dom_test':  dom_test,
+        'sol_test':  sol_test,
+        'par_test':  par_test,
+        'dom_pde':   dom_pde,
+        'dom_bnd':   dom_bnd,
+        'sol_bnd':   sol_bnd,
+    }
+    for name, arr in output.items():
+        np.save(os.path.join(save_path, f"{name}.npy"), arr)
+        print(f"Saved {name}: {arr.shape} → {os.path.join(save_path, name+'.npy')}")
+
+    metadata = {
+        'n_samples':   n,
+        'n_train':     len(train_idx),
+        'n_param':     len(param_idx),
+        'n_test':      len(test_idx),
+        'mean_IV':     mean_IV,
+        'std_IV':      float(IV.std()),
+        'T_max':       T_max,
+        'r':           r,
+        'moneyness_range': m_range,
+        't_range':     t_range,
+    }
+    with open(os.path.join(save_path, 'metadata.txt'), 'w') as f:
+        for k, v in metadata.items():
+            f.write(f"{k}: {v}\n")
+
+    print(f"\n=== American Forward Data Summary ===")
+    print(f"Training samples : {len(dom_sol)}")
+    print(f"Test samples     : {len(dom_test)}")
+    print(f"PDE points       : {len(dom_pde)}")
+    print(f"Boundary points  : {len(dom_bnd)}")
+    print(f"Mean IV (σ)      : {mean_IV:.4f}")
+    print(f"T_max            : {T_max:.4f}")
+
+    output['mean_IV'] = mean_IV
+    output['T_max']   = T_max
+    return output
 
 
 if __name__ == "__main__":

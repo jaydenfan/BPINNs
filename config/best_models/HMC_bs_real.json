@@ -2,7 +2,7 @@
 	"general":{
 		"problem"  : "BlackScholesInv",
 		"case_name": "realmarket",
-		"init"     : "ADAM",
+		"init"     : "",
 		"method"   : "HMC"
 	},
 
