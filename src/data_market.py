@@ -201,7 +201,7 @@ def fetch_from_yfinance(ticker: str = "SPY", max_retries: int = 5) -> dict:
 
                 # Moneyness filter (ATM-ish: 0.9 to 1.1)
                 moneyness = spot_price / strike
-                if moneyness < 0.9 or moneyness > 1.1:
+                if moneyness < 0.85 or moneyness > 1.15:
                     continue
 
                 all_data.append({
@@ -318,7 +318,7 @@ def load_from_csv(csv_path: str) -> dict:
     return data
 
 
-def fetch_from_tushare(token: str = None, trade_date: str = None, n_days: int = 10,
+def fetch_from_tushare(token: str = None, trade_date: str = None, n_days: int = 30,
                        max_retries: int = 5) -> dict:
     """
     从 tushare 获取 INE 原油期权数据（支持多交易日聚合）。
@@ -329,7 +329,7 @@ def fetch_from_tushare(token: str = None, trade_date: str = None, n_days: int = 
     Args:
         token: tushare API token
         trade_date: 截止交易日期 (YYYYMMDD格式)，默认为最近交易日
-        n_days: 向前获取的交易日数量，默认10天
+        n_days: 向前获取的交易日数量，默认30天（约6周）
 
     Returns:
         Dictionary with keys: S, tau, K, V, IV, moneyness
@@ -347,7 +347,8 @@ def fetch_from_tushare(token: str = None, trade_date: str = None, n_days: int = 
 
     # 获取交易日历 (使用 INE 交易所)
     end_str = trade_date if trade_date else pd.Timestamp.now().strftime('%Y%m%d')
-    start_str = (pd.to_datetime(end_str) - pd.Timedelta(days=30)).strftime('%Y%m%d')
+    # 30 交易日约需 60 自然日窗口（节假日、周末等）
+    start_str = (pd.to_datetime(end_str) - pd.Timedelta(days=max(60, n_days * 2))).strftime('%Y%m%d')
 
     cal = pro.trade_cal(exchange='INE', is_open='1',
                        start_date=start_str, end_date=end_str)
@@ -433,7 +434,7 @@ def fetch_from_tushare(token: str = None, trade_date: str = None, n_days: int = 
                     continue
 
                 moneyness = spot_price / strike
-                if moneyness < 0.9 or moneyness > 1.1:
+                if moneyness < 0.85 or moneyness > 1.15:
                     continue
 
                 # Compute implied volatility via Brent's method
@@ -761,8 +762,8 @@ def main():
     parser.add_argument(
         "--n_days",
         type=int,
-        default=10,
-        help="Number of trading days to fetch for tushare (default: 10)"
+        default=30,
+        help="Number of trading days to fetch for tushare (default: 30)"
     )
 
     args = parser.parse_args()

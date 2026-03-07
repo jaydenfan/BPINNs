@@ -7,9 +7,9 @@
 	},
 
 	"num_points":{
-		"sol" : 50,
+		"sol" : 200,
 		"par" : 0,
-		"bnd" : 24,
+		"bnd" : 48,
 		"pde" : 128
 	},
 
@@ -17,7 +17,7 @@
 		"sol" : 0.020,
 		"par" : 0.010,
 		"bnd" : 0.010,
-		"pde" : 0.10
+		"pde" : 0.50
 	},
 
 	"architecture":{
@@ -38,7 +38,7 @@
 	"loss_weights":{
 		"data_u" : 8.0,
 		"data_b" : 3.0,
-		"pde"    : 0.3,
+		"pde"    : 2.0,
 		"prior"  : 0.05
 	},
 

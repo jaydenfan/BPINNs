@@ -112,12 +112,20 @@ class Plotter():
     def __plot_train(self, losses, name, title):
         """ Plots all the loss history; used in plot_losses """
         plt.figure()
-        x = list(range(1,len(losses['Total'])+1))
-        if name[:-4] == "LogLoss":
-            plt.semilogx(x, losses['Total'], 'k--', lw=2.0, alpha=1.0, label = 'Total')
+        x = list(range(1, len(losses['Total']) + 1))
+        is_log_loss = (name[:-4] == "LogLoss")
+        if is_log_loss:
+            plt.semilogx(x, losses['Total'], 'k--', lw=2.0, alpha=1.0, label='Total')
         for key, value in losses.items():
             if key == "Total": continue
-            plt.semilogx(x, value, lw=1.0, alpha=0.7, label = key)
+            plt.semilogx(x, value, lw=1.0, alpha=0.7, label=key)
+        # Use symlog y-scale so all components remain visible even when
+        # PDE loss starts orders of magnitude above the data terms.
+        if is_log_loss:
+            vals = [v for v in losses.values() if len(v) > 0]
+            all_vals = [abs(vv) for arr in vals for vv in arr if np.isfinite(vv) and vv != 0]
+            linthresh = np.percentile(all_vals, 5) if all_vals else 1.0
+            plt.yscale('symlog', linthresh=max(linthresh, 1e-3))
         plt.title(f"History of {title}")
         plt.xlabel('Epochs')
         plt.ylabel(title)
@@ -240,6 +248,70 @@ class Plotter():
         cbar.set_label('Option price V')
         ax.legend(loc='upper left', fontsize=9)
 
+    def __plot_error_heatmap(self, data, functions, title):
+        """
+        2-panel heatmap of absolute and relative prediction error at test points,
+        interpolated onto a dense (moneyness, t) grid.
+        Black dots mark test-point locations so sparse regions are visible.
+        """
+        dom_test = data["sol_ex"][0]          # (N_test, 2)
+        v_true   = data["sol_ex"][1][:, 0]   # (N_test,)
+        v_pred   = functions["sol_NN"][:, 0] # (N_test,)
+
+        abs_err = np.abs(v_pred - v_true)
+        rel_err = abs_err / np.maximum(np.abs(v_true), 0.02) * 100  # percent
+
+        m_grid = np.linspace(dom_test[:, 0].min(), dom_test[:, 0].max(), 40)
+        t_grid = np.linspace(dom_test[:, 1].min(), dom_test[:, 1].max(), 40)
+        M, T = np.meshgrid(m_grid, t_grid)
+
+        Z_abs = griddata(dom_test, abs_err, (M, T), method='nearest', fill_value=np.nan)
+        Z_rel = griddata(dom_test, rel_err, (M, T), method='nearest', fill_value=np.nan)
+
+        fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+        fig.suptitle(title)
+        for ax, Z, label, cmap in [
+            (axes[0], Z_abs, '|V_pred − V_true|',  'Reds'),
+            (axes[1], Z_rel, 'Relative error  (%)', 'Oranges'),
+        ]:
+            p = ax.pcolor(M, T, Z, cmap=cmap, shading='auto')
+            fig.colorbar(p, ax=ax, label=label)
+            ax.scatter(dom_test[:, 0], dom_test[:, 1],
+                       s=10, c='black', alpha=0.6, zorder=5)
+            ax.set_xlabel('Moneyness  m = S/K')
+            ax.set_ylabel('Calendar time  t')
+            ax.set_title(label)
+        fig.tight_layout()
+
+    def __plot_uncertainty_heatmap(self, data, functions, title):
+        """
+        Heatmap of posterior std(V) in (moneyness, t) space.
+        Primarily informative for HMC/SVGD.  For ADAM the std reflects the
+        Laplace-approximation noise level and may be negligible; annotated if so.
+        """
+        dom_test = data["sol_ex"][0]           # (N_test, 2)
+        v_std    = functions["sol_std"][:, 0]  # (N_test,)
+
+        m_grid = np.linspace(dom_test[:, 0].min(), dom_test[:, 0].max(), 40)
+        t_grid = np.linspace(dom_test[:, 1].min(), dom_test[:, 1].max(), 40)
+        M, T = np.meshgrid(m_grid, t_grid)
+        Z_std = griddata(dom_test, v_std, (M, T), method='linear', fill_value=np.nan)
+
+        fig, ax = plt.subplots(figsize=(7, 5))
+        if np.nanmax(np.abs(Z_std)) < 1e-8:
+            ax.text(0.5, 0.5, 'Uncertainty ≈ 0\n(deterministic solver)',
+                    ha='center', va='center', transform=ax.transAxes, fontsize=12,
+                    color='gray')
+        else:
+            p = ax.pcolor(M, T, Z_std, cmap='YlOrRd', shading='auto')
+            fig.colorbar(p, ax=ax, label='Posterior std  σ(V)')
+            ax.scatter(dom_test[:, 0], dom_test[:, 1],
+                       s=10, c='black', alpha=0.6, zorder=5)
+        ax.set_xlabel('Moneyness  m = S/K')
+        ax.set_ylabel('Calendar time  t')
+        ax.set_title(title)
+        fig.tight_layout()
+
     def plot_confidence(self, data, functions):
         """ Plots mean and standard deviation of solution and parametric field samples """
         if data["sol_ex"][0].shape[1] == 1:
@@ -258,17 +330,26 @@ class Plotter():
             u = (data["sol_ex"][1], functions['sol_NN'], functions['sol_std'])
             f = (data["par_ex"][1], functions['par_NN'], functions['par_std'])
 
-            self.__plot_confidence_2D(x[0], u, 'u(x)', label = ('x','u'), fit = data["sol_ns"])
-            self.__save_plot(self.path_plot, 'u_confidence.png')
-            self.__plot_scatter_2D(data, 'Training & boundary data scatter')
-            self.__save_plot(self.path_plot, 'data_scatter.png')
-            self.__plot_true_vs_pred(data, functions, 'True vs Predicted V')
-            self.__save_plot(self.path_plot, 'true_vs_pred.png')
-            self.__plot_3d_surface(data, functions, 'Black-Scholes Solution')
-            self.__save_plot(self.path_plot, '3d_surface.png')
-            if self.only_sol: return
-            self.__plot_confidence_2D(x[1], f, 'f(x)', label = ('x','f'), fit = data["par_ns"])
-            self.__save_plot(self.path_plot, 'f_confidence.png')
+            if self.only_sol:
+                # BlackScholes / BlackScholesAmerican:
+                # "Exact solution" is just griddata interpolation of market data →
+                # the two-panel pcolor heatmap is misleading.  Use domain-aware plots.
+                self.__plot_scatter_2D(data, 'Training & boundary data scatter')
+                self.__save_plot(self.path_plot, 'data_scatter.png')
+                self.__plot_true_vs_pred(data, functions, 'True vs Predicted V')
+                self.__save_plot(self.path_plot, 'true_vs_pred.png')
+                self.__plot_error_heatmap(data, functions, 'Prediction Error')
+                self.__save_plot(self.path_plot, 'error_heatmap.png')
+                self.__plot_uncertainty_heatmap(data, functions, 'Prediction Uncertainty (std)')
+                self.__save_plot(self.path_plot, 'uncertainty_heatmap.png')
+                self.__plot_3d_surface(data, functions, 'Black-Scholes Solution')
+                self.__save_plot(self.path_plot, '3d_surface.png')
+            else:
+                # General 2D problems with a known reference solution
+                self.__plot_confidence_2D(x[0], u, 'u(x)', label=('x', 'u'), fit=data["sol_ns"])
+                self.__save_plot(self.path_plot, 'u_confidence.png')
+                self.__plot_confidence_2D(x[1], f, 'f(x)', label=('x', 'f'), fit=data["par_ns"])
+                self.__save_plot(self.path_plot, 'f_confidence.png')
 
     def plot_nn_samples(self, data, functions):
         """ Plots all the samples of solution and parametric field """
@@ -287,7 +368,7 @@ class Plotter():
 
     def plot_losses(self, losses):
         """ Generates the plots of MSE and log-likelihood """
-        self.__plot_train(losses[0], "Loss.png"   , "Mean Squared Error")
+        self.__plot_train(losses[0], "Loss.png",    "Mean Squared Error")
         self.__plot_train(losses[1], "LogLoss.png", "Loss (Log-Likelihood)")
 
     def __wait_input(self, key):
