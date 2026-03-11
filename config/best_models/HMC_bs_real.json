@@ -2,23 +2,23 @@
 	"general":{
 		"problem"  : "BlackScholesInv",
 		"case_name": "realmarket",
-		"init"     : "",
+		"init"     : "ADAM",
 		"method"   : "HMC"
 	},
 
 	"num_points":{
-		"sol" : 64,
-		"par" : 32,
-		"bnd" : 24,
-		"pde" : 128
+		"sol" : 200,
+		"par" : 200,
+		"bnd" : 48,
+		"pde" : 256
 	},
 
 	"uncertainty":{
-		"sol" : 0.005,
-		"par" : 0.010,
-		"bnd" : 0.005,
-		"pde" : 0.1,
-		"american": 0.01
+		"sol" : 0.05,
+		"par" : 0.02,
+		"bnd" : 0.05,
+		"pde" : 0.05,
+		"american": 0.05
 	},
 
 	"architecture":{
@@ -37,12 +37,12 @@
 	},
 
 	"loss_weights":{
-		"data_u": 5.0,
-		"data_f": 3.0,
-		"data_b": 2.0,
+		"data_u": 8.0,
+		"data_f": 5.0,
+		"data_b": 1.0,
 		"pde":    1.0,
 		"prior":  0.05,
-		"american": 2.0
+		"american": 0.5
 	},
 
 	"metrics":{
@@ -62,8 +62,8 @@
 	},
 
 	"ADAM_0":{
-		"epochs" : 1000,
-		"burn_in": 500,
+		"epochs" : 8000,
+		"burn_in": 0,
 		"beta_1" : 0.9,
 		"beta_2" : 0.999,
 		"eps"    : 1e-8,
@@ -73,11 +73,12 @@
 	},
 
 	"HMC":{
-		"epochs" : 50,
-		"burn_in": 15,
-		"HMC_skip" : 1,
-		"HMC_L"  : 10,
-		"HMC_dt" : 6e-7,
-		"HMC_eta": 1e-2
+		"epochs" : 100,
+		"burn_in": 0,
+		"HMC_skip" : 2,
+		"HMC_L"  : 50,
+		"HMC_dt" : 5e-5,
+		"HMC_eta": 0.01,
+		"grad_clip": 5000.0
 	}
 }

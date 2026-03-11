@@ -350,12 +350,16 @@ def fetch_from_tushare(token: str = None, trade_date: str = None, n_days: int = 
     # 30 交易日约需 60 自然日窗口（节假日、周末等）
     start_str = (pd.to_datetime(end_str) - pd.Timedelta(days=max(60, n_days * 2))).strftime('%Y%m%d')
 
-    cal = pro.trade_cal(exchange='INE', is_open='1',
-                       start_date=start_str, end_date=end_str)
+    cal = _retry_with_backoff(
+        lambda: pro.trade_cal(exchange='INE', is_open='1',
+                              start_date=start_str, end_date=end_str),
+        max_retries)
     if cal.empty:
         # 回退到 SSE 交易日历
-        cal = pro.trade_cal(exchange='SSE', is_open='1',
-                           start_date=start_str, end_date=end_str)
+        cal = _retry_with_backoff(
+            lambda: pro.trade_cal(exchange='SSE', is_open='1',
+                                  start_date=start_str, end_date=end_str),
+            max_retries)
     if cal.empty:
         raise ValueError("无法获取交易日历")
 
@@ -365,8 +369,10 @@ def fetch_from_tushare(token: str = None, trade_date: str = None, n_days: int = 
 
     # 获取期权基本信息 (INE 原油期权，代码以 SC 开头，看涨)
     print("获取 INE 原油期权合约信息...")
-    opt_basic = pro.opt_basic(exchange='INE',
-                              fields='ts_code,name,call_put,exercise_price,maturity_date')
+    opt_basic = _retry_with_backoff(
+        lambda: pro.opt_basic(exchange='INE',
+                              fields='ts_code,name,call_put,exercise_price,maturity_date'),
+        max_retries)
     if opt_basic.empty:
         raise ValueError("无法获取 INE 期权基本信息，请检查 tushare 权限")
 

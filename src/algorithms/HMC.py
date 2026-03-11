@@ -17,32 +17,35 @@ class HMC(Algorithm):
         """
         if param_method["burn_in"] >= param_method["epochs"]:
             raise Exception("Burn-in is too high for this number of epochs!")
-        
+
         self.burn_in = param_method["burn_in"]
         self.skip    = param_method["HMC_skip"]
         self.HMC_L   = param_method["HMC_L"]
-        self.HMC_dt  = param_method["HMC_dt"] 
+        self.HMC_dt  = param_method["HMC_dt"]
         self.HMC_eta = param_method["HMC_eta"]
+        self.grad_clip = param_method.get("grad_clip", 1e4)
         self.selected = list()
 
     def __leapfrog_step(self, old_theta, r, dt):
         """ Performs one leap-frog step starting from previous values of theta/sigma and r/s """
         grad_theta = self.model.grad_loss(self.data_batch, self.__full_loss)
+        grad_theta = grad_theta.clip_norm(self.grad_clip)
         r = r - grad_theta * dt / 2
-        self.model.nn_params = old_theta + r * dt 
+        self.model.nn_params = old_theta + r * dt
         grad_theta = self.model.grad_loss(self.data_batch, self.__full_loss)
+        grad_theta = grad_theta.clip_norm(self.grad_clip)
         r = r - grad_theta * dt / 2
         return self.model.nn_params, r
 
     def __compute_alpha(self, h0, h1):
         """ Computation of acceptance probabilities alpha and sampling of p (logarithm of both quantities) """
         p     = np.log(np.random.uniform())
-        alpha = min(0, -h1+h0) 
+        alpha = min(0, -h1+h0)
         if np.isnan(h1): alpha = float("-inf")
         return alpha, p
 
     def __accept_reject(self, theta, r):
-        """ 
+        """
         Acceptance-Rejection step:
         - Evaluation of current and previous value of the Hamiltonian function
         - Update or repetition of thetas depending on the acceptance-rejection step
@@ -50,10 +53,10 @@ class HMC(Algorithm):
         """
         h0 = self.__hamiltonian(theta[0], r[0])
         h1 = self.__hamiltonian(theta[1], r[1])
-        
+
         alpha, p = self.__compute_alpha(h0, h1)
         accept = alpha >= p
-        
+
         if self.debug_flag:
             print(f"\th0: {h0 :1.3e}")
             print(f"\th1: {h1 :1.3e}")
@@ -81,13 +84,13 @@ class HMC(Algorithm):
         """ Evaluation of the Hamiltonian function """
         self.model.nn_params = theta
         u = self.model.loss_total(self.data_batch, self.__full_loss).numpy()
-        v_r = r.ssum() * self.HMC_eta**2/2
+        v_r = r.ssum() / 2
         return u + v_r
-    
+
     def sample_theta(self, theta_0):
         """ Samples one parameter vector given its previous value """
         self.__full_loss = self.curr_ep > self.burn_in
-        r_0 = theta_0.normal(self.HMC_eta) 
+        r_0 = theta_0.normal(0.0, self.HMC_eta)
         r   = r_0.copy()
         theta = theta_0.copy()
         for _ in range(self.HMC_L):

@@ -77,6 +77,14 @@ class Theta():
     def copy(self): 
         """ Returns a Theta object with copied self.values """
         return Theta(self.values.copy())
-    def normal(self, mean=0.0, std=1.0): 
+    def clip(self, min_val, max_val):
+        """ Elementwise clipping of self.values """
+        return Theta([tf.clip_by_value(t, min_val, max_val) for t in self.values])
+    def clip_norm(self, max_norm):
+        """ Global norm clipping: scale all values uniformly to limit total L2 norm """
+        norm = tf.sqrt(self.ssum())
+        scale = tf.minimum(1.0, max_norm / (norm + 1e-8))
+        return Theta([t * scale for t in self.values])
+    def normal(self, mean=0.0, std=1.0):
         """ Creation of a Theta object with random normal initialization of self.values """
         return Theta([tf.random.normal(t.shape, mean=mean, stddev=std) for t in self.values])
