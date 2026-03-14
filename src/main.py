@@ -103,7 +103,7 @@ print("Plotting the history...")
 plotter.plot_losses(load_storage.history)
 print("Plotting the results...")
 plotter.plot_confidence(load_storage.data, load_storage.confidence)
-plotter.plot_nn_samples(load_storage.data, load_storage.nn_samples)
+plotter.plot_nn_samples(load_storage.data, load_storage.nn_samples, confidence=load_storage.confidence)
 starred_print("END")
 
 plotter.show_plot()

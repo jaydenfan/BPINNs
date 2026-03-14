@@ -16,12 +16,27 @@ class Plotter():
     """
     
     def __init__(self, path_folder):
-        
+
         self.path_plot = os.path.join(path_folder,"plot")
         self.path_log  = os.path.join(path_folder,"log")
         with open(os.path.join(self.path_log,"parameters.txt"), "r") as file_params:
-            problem = file_params.readlines()[2][10:].strip()
+            lines = file_params.readlines()
+        problem = lines[2][10:].strip()
         self.only_sol = problem in ["Regression", "Oscillator", "BlackScholes", "BlackScholesAmerican"]
+
+        # Parse INIT section to get pre-training epochs for split loss plots
+        self.split_epoch = None
+        in_init = False
+        for line in lines:
+            stripped = line.strip()
+            if stripped == "INIT":
+                in_init = True
+                continue
+            if in_init and stripped.startswith("epochs:"):
+                self.split_epoch = int(stripped.split(":")[1].strip())
+                break
+            if in_init and stripped and not stripped.startswith("\t") and ":" not in stripped:
+                break  # left INIT section
 
     def __order_inputs(self, inputs):
         """ Sorting the input points by label """
@@ -53,10 +68,11 @@ class Plotter():
         plt.title(title)
 
     def __plot_confidence_2D(self, x, func, title, label = ("",""), fit = None):
-        """ Plots mean and standard deviation of func (2D case); used in plot_confidence """
+        """ Plots exact, predicted mean, and posterior std of func (2D case) """
 
         func_ex = func[0]
         func_nn = func[1]
+        func_std = func[2]
 
         xx = np.unique(x[:,0])
         xx, _ = self.__order_inputs(xx)
@@ -68,27 +84,40 @@ class Plotter():
 
         # Check if data lies on a regular grid
         if len(xx) * len(yy) == len(func_ex):
-            Z_ex = np.reshape(func_ex, grid_shape)
-            Z_nn = np.reshape(func_nn, grid_shape)
+            Z_ex  = np.reshape(func_ex, grid_shape)
+            Z_nn  = np.reshape(func_nn, grid_shape)
+            Z_std = np.reshape(func_std, grid_shape)
         else:
             # Irregular scattered data: interpolate onto grid
-            Z_ex = griddata(x, func_ex.ravel(), (X, Y), method='cubic', fill_value=np.nan)
-            Z_nn = griddata(x, func_nn.ravel(), (X, Y), method='cubic', fill_value=np.nan)
+            Z_ex  = griddata(x, func_ex.ravel(),  (X, Y), method='cubic', fill_value=np.nan)
+            Z_nn  = griddata(x, func_nn.ravel(),  (X, Y), method='cubic', fill_value=np.nan)
+            Z_std = griddata(x, func_std.ravel(), (X, Y), method='cubic', fill_value=np.nan)
 
-        fig, (ax1,ax2) = plt.subplots(1,2)
-        fig.tight_layout()
+        # Shared color limits for Exact and Predicted
+        vmin = np.nanmin([np.nanmin(Z_ex), np.nanmin(Z_nn)])
+        vmax = np.nanmax([np.nanmax(Z_ex), np.nanmax(Z_nn)])
 
-        # First subplot - Exact solution
+        fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(16, 4.5))
+
+        # Panel 1: Exact
         ax1.set_box_aspect(1)
-        p1 = ax1.pcolor(X, Y, Z_ex, cmap=matplotlib.cm.RdBu, vmin=np.nanmin(abs(Z_ex)), vmax=np.nanmax(abs(Z_ex)))
-        cb1 = fig.colorbar(p1, ax=ax1)
-        # Second subplot - NN solution
-        ax2.set_box_aspect(1)
-        p2 = ax2.pcolor(X, Y, Z_nn, cmap=matplotlib.cm.RdBu, vmin=np.nanmin(abs(Z_nn)), vmax=np.nanmax(abs(Z_nn)))
-        cb2 = fig.colorbar(p2, ax=ax2)
+        p1 = ax1.pcolor(X, Y, Z_ex, cmap=matplotlib.cm.RdBu, vmin=vmin, vmax=vmax)
+        fig.colorbar(p1, ax=ax1)
+        ax1.set_title(f"Exact {title}")
 
-        ax1.set_title(f"Exact solution for {title}")
-        ax2.set_title(f"Mean predicted solution for {title}")
+        # Panel 2: Predicted Mean (same colorbar range)
+        ax2.set_box_aspect(1)
+        p2 = ax2.pcolor(X, Y, Z_nn, cmap=matplotlib.cm.RdBu, vmin=vmin, vmax=vmax)
+        fig.colorbar(p2, ax=ax2)
+        ax2.set_title(f"Mean predicted {title}")
+
+        # Panel 3: Posterior Std (independent colorbar)
+        ax3.set_box_aspect(1)
+        p3 = ax3.pcolor(X, Y, Z_std, cmap='YlOrRd')
+        fig.colorbar(p3, ax=ax3, label='Posterior std')
+        ax3.set_title(f"Posterior std of {title}")
+
+        fig.tight_layout()
 
     def __plot_nn_samples_1D(self, x, func, label = ("",""), fit = None):
         """ Plots all the samples of func; used in plot_nn_samples """
@@ -108,6 +137,93 @@ class Plotter():
         plt.ylabel(label[1])
         plt.legend(prop={'size': 9})
         plt.title('Samples from ' + label[1] + ' reconstructed distribution')
+
+    def __plot_posterior_slices_2D(self, x, func_ex, func_samples, func_confidence,
+                                   title, label, n_slices=4, slice_dim=1):
+        """
+        Posterior sample slice plots for 2D problems.
+        Fixes one dimension at several values and plots slices along the other.
+
+        Args:
+            x: (N, 2) test domain
+            func_ex: (N, 1) exact values
+            func_samples: list of (N, n_out) sample arrays
+            func_confidence: (mean (N,1), std (N,1)) tuple
+            title: plot title
+            label: (xlabel, ylabel) tuple
+            n_slices: number of slices
+            slice_dim: dimension to fix (0 or 1)
+        """
+        free_dim = 1 - slice_dim
+        unique_vals = np.unique(x[:, slice_dim])
+
+        dim_names = [label[0].split(',')[0].strip() if ',' in label[0] else 'dim0',
+                     label[0].split(',')[1].strip() if ',' in label[0] else 'dim1']
+
+        func_mean, func_std = func_confidence
+
+        # Pre-filter: find all unique values with enough data points
+        tol = (unique_vals[-1] - unique_vals[0]) / (2 * max(len(unique_vals) - 1, 1))
+        valid_all = []
+        for sv in unique_vals:
+            mask = np.abs(x[:, slice_dim] - sv) <= tol
+            if mask.sum() >= 2:
+                valid_all.append(sv)
+        valid_all = np.array(valid_all)
+
+        # Pick n_slices evenly spaced from valid values
+        if len(valid_all) <= n_slices:
+            slice_vals = valid_all
+        else:
+            indices = np.linspace(0, len(valid_all) - 1, n_slices, dtype=int)
+            slice_vals = valid_all[indices]
+
+        if len(slice_vals) == 0:
+            return
+
+        n_actual = len(slice_vals)
+        n_cols = min(n_actual, 4)
+        n_rows = (n_actual + n_cols - 1) // n_cols
+        fig, axes = plt.subplots(n_rows, n_cols, figsize=(4.5 * n_cols, 4 * n_rows), squeeze=False)
+
+        for idx, sv in enumerate(slice_vals):
+            ax = axes[idx // n_cols][idx % n_cols]
+
+            mask = np.abs(x[:, slice_dim] - sv) <= tol
+
+            x_free = x[mask, free_dim]
+            sort_idx = np.argsort(x_free)
+            x_free = x_free[sort_idx]
+
+            # Exact
+            y_ex = func_ex[mask, 0][sort_idx]
+            ax.plot(x_free, y_ex, 'r-', lw=2.0, label='Exact', zorder=5)
+
+            # Posterior samples
+            blurring = min(0.4, 2.0 / max(len(func_samples), 1))
+            for sample in func_samples:
+                y_s = sample[mask, 0][sort_idx]
+                ax.plot(x_free, y_s, 'b-', alpha=blurring, lw=0.5)
+
+            # Mean ± std shading
+            y_mean = func_mean[mask, 0][sort_idx]
+            y_std = func_std[mask, 0][sort_idx]
+            ax.plot(x_free, y_mean, 'b-', lw=1.5, label='Mean')
+            ax.fill_between(x_free, y_mean - y_std, y_mean + y_std,
+                            color='steelblue', alpha=0.25, label='±1 std')
+
+            ax.set_title(f'{dim_names[slice_dim]} = {sv:.3f}')
+            ax.set_xlabel(dim_names[free_dim])
+            ax.set_ylabel(label[1])
+            if idx == 0:
+                ax.legend(prop={'size': 8})
+
+        # Hide unused subplots
+        for idx in range(len(slice_vals), n_rows * n_cols):
+            axes[idx // n_cols][idx % n_cols].set_visible(False)
+
+        fig.suptitle(title, fontsize=13)
+        fig.tight_layout()
 
     def __plot_train(self, losses, name, title):
         """ Plots all the loss history; used in plot_losses """
@@ -131,6 +247,174 @@ class Plotter():
         plt.ylabel(title)
         plt.legend(prop={'size': 9})
         self.__save_plot(self.path_plot, title)
+
+    def __plot_train_split(self, losses, name, title, split_epoch):
+        """ Plots loss history with ADAM and HMC in separate panels """
+        total = losses['Total']
+        n_total = len(total)
+
+        # Split data
+        adam_range = min(split_epoch, n_total)
+        hmc_range = n_total - adam_range
+
+        if hmc_range <= 0:
+            self.__plot_train(losses, name, title)
+            return
+
+        fig, (ax_adam, ax_hmc) = plt.subplots(1, 2, figsize=(14, 5),
+                                               gridspec_kw={'width_ratios': [2, 1]})
+        fig.suptitle(f"History of {title}", fontsize=13)
+
+        for ax, x_range, data_slice, xlabel, is_adam in [
+            (ax_adam, range(1, adam_range + 1), slice(0, adam_range), 'ADAM Epoch', True),
+            (ax_hmc,  range(1, hmc_range + 1),  slice(adam_range, n_total), 'HMC Step', False),
+        ]:
+            x = list(x_range)
+            for key, value in losses.items():
+                vals = value[data_slice]
+                style = 'k--' if key == "Total" else None
+                lw = 2.0 if key == "Total" else 1.0
+                alpha = 1.0 if key == "Total" else 0.7
+                if style:
+                    ax.plot(x, vals, style, lw=lw, alpha=alpha, label=key)
+                else:
+                    ax.plot(x, vals, lw=lw, alpha=alpha, label=key)
+
+            # ADAM panel: log x-axis; HMC panel: linear x-axis
+            if is_adam:
+                ax.set_xscale('log')
+            ax.set_yscale('log')
+            ax.set_xlabel(xlabel)
+            ax.set_ylabel(title)
+            ax.legend(prop={'size': 8})
+            ax.set_title('ADAM Pre-training' if is_adam else 'HMC Sampling')
+
+        fig.tight_layout()
+        self.__save_plot(self.path_plot, title)
+
+    def __plot_3d_surface_with_ci(self, x, func_ex, func_mean, func_std, title,
+                                     zlabel='σ', cmap='viridis'):
+        """
+        3D surface of mean prediction with ±1 std confidence band as
+        semi-transparent upper/lower surfaces.
+        """
+        m_grid = np.linspace(x[:, 0].min(), x[:, 0].max(), 40)
+        t_grid = np.linspace(x[:, 1].min(), x[:, 1].max(), 40)
+        M, T = np.meshgrid(m_grid, t_grid)
+
+        Z_ex   = griddata(x, func_ex.ravel(),   (M, T), method='cubic', fill_value=np.nan)
+        Z_mean = griddata(x, func_mean.ravel(), (M, T), method='cubic', fill_value=np.nan)
+        Z_std  = griddata(x, func_std.ravel(),  (M, T), method='cubic', fill_value=np.nan)
+        Z_upper = Z_mean + Z_std
+        Z_lower = Z_mean - Z_std
+
+        fig = plt.figure(figsize=(10, 7))
+        ax = fig.add_subplot(111, projection='3d')
+
+        # Exact surface (red, semi-transparent)
+        ax.plot_surface(M, T, Z_ex, color='red', alpha=0.35,
+                        linewidth=0, edgecolor='none', label='_Exact')
+        # Mean surface
+        surf = ax.plot_surface(M, T, Z_mean, cmap=cmap, alpha=0.85,
+                               linewidth=0.2, edgecolor='none', antialiased=True)
+        # Upper/lower confidence bands
+        ax.plot_surface(M, T, Z_upper, color='steelblue', alpha=0.15,
+                        linewidth=0, edgecolor='none')
+        ax.plot_surface(M, T, Z_lower, color='steelblue', alpha=0.15,
+                        linewidth=0, edgecolor='none')
+
+        ax.set_xlabel('Moneyness  m = S/K', labelpad=10)
+        ax.set_ylabel('Calendar time  t', labelpad=10)
+        ax.set_zlabel(zlabel, labelpad=8)
+        ax.set_title(title)
+        ax.view_init(elev=25, azim=-60)
+
+        cbar = fig.colorbar(surf, ax=ax, shrink=0.45, aspect=12, pad=0.1)
+        cbar.set_label(f'Mean {zlabel}')
+
+        # Manual legend (plot_surface doesn't support label)
+        from matplotlib.patches import Patch
+        legend_elements = [
+            Patch(facecolor='red', alpha=0.35, label='Exact'),
+            Patch(facecolor='steelblue', alpha=0.5, label='Mean (colormap)'),
+            Patch(facecolor='steelblue', alpha=0.15, label='±1 std band'),
+        ]
+        ax.legend(handles=legend_elements, loc='upper left', fontsize=8)
+
+    def __plot_posterior_histograms(self, x, func_ex, func_samples, func_mean, func_std,
+                                    title, ylabel='σ', n_points=6):
+        """
+        Posterior distribution histograms at selected (S, t) points.
+        Shows how HMC samples distribute at specific locations.
+        """
+        n_test = len(func_ex)
+        # Select points evenly spaced across the test set
+        indices = np.linspace(0, n_test - 1, n_points, dtype=int)
+
+        n_cols = min(n_points, 3)
+        n_rows = (n_points + n_cols - 1) // n_cols
+        fig, axes = plt.subplots(n_rows, n_cols, figsize=(5 * n_cols, 3.5 * n_rows), squeeze=False)
+
+        for i, pt_idx in enumerate(indices):
+            ax = axes[i // n_cols][i % n_cols]
+            # Collect this point's value from each HMC sample
+            sample_vals = [s[pt_idx, 0] for s in func_samples]
+
+            ax.hist(sample_vals, bins=20, density=True, color='steelblue',
+                    alpha=0.7, edgecolor='white', linewidth=0.5)
+
+            # Mark exact, mean, and ±std
+            ex_val = func_ex[pt_idx, 0]
+            mean_val = func_mean[pt_idx, 0]
+            std_val = func_std[pt_idx, 0]
+
+            ax.axvline(ex_val, color='red', lw=2, linestyle='-', label='Exact')
+            ax.axvline(mean_val, color='blue', lw=2, linestyle='--', label='Mean')
+            ax.axvspan(mean_val - std_val, mean_val + std_val,
+                       color='steelblue', alpha=0.15, label='±1 std')
+
+            m_val, t_val = x[pt_idx, 0], x[pt_idx, 1]
+            ax.set_title(f'm={m_val:.3f}, t={t_val:.3f}', fontsize=10)
+            ax.set_xlabel(ylabel)
+            ax.set_ylabel('Density')
+            if i == 0:
+                ax.legend(prop={'size': 7})
+
+        # Hide unused subplots
+        for i in range(n_points, n_rows * n_cols):
+            axes[i // n_cols][i % n_cols].set_visible(False)
+
+        fig.suptitle(title, fontsize=13)
+        fig.tight_layout()
+
+    def __plot_pred_vs_exact_scatter(self, x, func_ex, func_mean, func_std,
+                                      title, ylabel='σ'):
+        """
+        Predicted vs Exact scatter plot with ±1 std error bars
+        and a y=x perfect-fit diagonal.
+        """
+        y_true = func_ex[:, 0]
+        y_pred = func_mean[:, 0]
+        y_std = func_std[:, 0]
+
+        lim_lo = float(min(y_true.min(), y_pred.min())) * 0.95 - 0.01
+        lim_hi = float(max(y_true.max(), y_pred.max())) * 1.05 + 0.01
+
+        fig, ax = plt.subplots(figsize=(6, 6))
+        ax.errorbar(y_true, y_pred, yerr=y_std,
+                    fmt='o', alpha=0.65, markersize=4,
+                    elinewidth=0.8, capsize=2,
+                    color='steelblue', ecolor='lightsteelblue',
+                    label='Prediction ± std')
+        ax.plot([lim_lo, lim_hi], [lim_lo, lim_hi],
+                'r--', lw=1.5, label='y = x  (perfect fit)')
+        ax.set_xlim(lim_lo, lim_hi)
+        ax.set_ylim(lim_lo, lim_hi)
+        ax.set_xlabel(f'Exact {ylabel}')
+        ax.set_ylabel(f'Predicted {ylabel}  (BPINN mean)')
+        ax.set_title(title)
+        ax.legend(fontsize=9)
+        ax.set_aspect('equal')
 
     def __plot_scatter_2D(self, data, title):
         """
@@ -351,7 +635,7 @@ class Plotter():
                 self.__plot_confidence_2D(x[1], f, 'f(x)', label=('x', 'f'), fit=data["par_ns"])
                 self.__save_plot(self.path_plot, 'f_confidence.png')
 
-    def plot_nn_samples(self, data, functions):
+    def plot_nn_samples(self, data, functions, confidence=None):
         """ Plots all the samples of solution and parametric field """
         if data["sol_ex"][0].shape[1] == 1 :
             x = (data["sol_ex"][0][:,0], data["par_ex"][0][:,0])
@@ -363,13 +647,100 @@ class Plotter():
             if self.only_sol: return
             self.__plot_nn_samples_1D(x[1], f, label = ('x','f'), fit = data["par_ns"])
             self.__save_plot(self.path_plot, 'f_nn_samples.png')
-        else: 
-            pass 
+        elif data["sol_ex"][0].shape[1] == 2:
+            x_sol = data["sol_ex"][0]
+            x_par = data["par_ex"][0]
+
+            # Resolve mean/std from confidence dict
+            if confidence is not None:
+                sol_conf = (confidence['sol_NN'], confidence['sol_std'])
+                par_conf = (confidence['par_NN'], confidence['par_std'])
+            else:
+                sol_conf = None
+                par_conf = None
+
+            # --- V posterior slices (fixed t) ---
+            if len(functions['sol_samples']) > 0 and sol_conf is not None:
+                self.__plot_posterior_slices_2D(
+                    x_sol, data["sol_ex"][1], functions['sol_samples'], sol_conf,
+                    title='V posterior samples (fixed t)',
+                    label=('moneyness, t', 'V'),
+                    n_slices=4, slice_dim=1)
+                self.__save_plot(self.path_plot, 'v_posterior_slices_fixedT.png')
+
+            if self.only_sol:
+                return
+
+            # --- IV posterior slices (fixed t) ---
+            if len(functions['par_samples']) > 0 and par_conf is not None:
+                self.__plot_posterior_slices_2D(
+                    x_par, data["par_ex"][1], functions['par_samples'], par_conf,
+                    title='IV posterior samples (fixed t)',
+                    label=('moneyness, t', 'σ'),
+                    n_slices=4, slice_dim=1)
+                self.__save_plot(self.path_plot, 'iv_posterior_slices_fixedT.png')
+
+                # --- IV posterior slices (fixed S) ---
+                self.__plot_posterior_slices_2D(
+                    x_par, data["par_ex"][1], functions['par_samples'], par_conf,
+                    title='IV posterior samples (fixed S)',
+                    label=('moneyness, t', 'σ'),
+                    n_slices=4, slice_dim=0)
+                self.__save_plot(self.path_plot, 'iv_posterior_slices_fixedS.png')
+
+                # --- V posterior slices (fixed t) for inverse problems ---
+                if sol_conf is not None and len(functions['sol_samples']) > 0:
+                    self.__plot_posterior_slices_2D(
+                        x_sol, data["sol_ex"][1], functions['sol_samples'], sol_conf,
+                        title='V posterior samples (fixed t)',
+                        label=('moneyness, t', 'V'),
+                        n_slices=4, slice_dim=1)
+                    self.__save_plot(self.path_plot, 'v_posterior_slices_fixedT.png')
+
+                # --- New: 3D IV surface with confidence band ---
+                self.__plot_3d_surface_with_ci(
+                    x_par, data["par_ex"][1], par_conf[0], par_conf[1],
+                    title='IV Volatility Surface with Confidence Band',
+                    zlabel='σ', cmap='coolwarm')
+                self.__save_plot(self.path_plot, 'iv_3d_surface_ci.png')
+
+                # --- New: 3D V surface with confidence band ---
+                if sol_conf is not None:
+                    self.__plot_3d_surface_with_ci(
+                        x_sol, data["sol_ex"][1], sol_conf[0], sol_conf[1],
+                        title='Option Price Surface with Confidence Band',
+                        zlabel='V', cmap='viridis')
+                    self.__save_plot(self.path_plot, 'v_3d_surface_ci.png')
+
+                # --- New: IV posterior histograms ---
+                self.__plot_posterior_histograms(
+                    x_par, data["par_ex"][1], functions['par_samples'],
+                    par_conf[0], par_conf[1],
+                    title='IV Posterior Distribution at Selected Points',
+                    ylabel='σ', n_points=6)
+                self.__save_plot(self.path_plot, 'iv_posterior_histograms.png')
+
+                # --- New: IV predicted vs exact scatter ---
+                self.__plot_pred_vs_exact_scatter(
+                    x_par, data["par_ex"][1], par_conf[0], par_conf[1],
+                    title='IV: Predicted vs Exact', ylabel='σ')
+                self.__save_plot(self.path_plot, 'iv_pred_vs_exact.png')
+
+                # --- New: V predicted vs exact scatter ---
+                if sol_conf is not None:
+                    self.__plot_pred_vs_exact_scatter(
+                        x_sol, data["sol_ex"][1], sol_conf[0], sol_conf[1],
+                        title='V: Predicted vs Exact', ylabel='V')
+                    self.__save_plot(self.path_plot, 'v_pred_vs_exact.png')
 
     def plot_losses(self, losses):
         """ Generates the plots of MSE and log-likelihood """
-        self.__plot_train(losses[0], "Loss.png",    "Mean Squared Error")
-        self.__plot_train(losses[1], "LogLoss.png", "Loss (Log-Likelihood)")
+        if self.split_epoch is not None and self.split_epoch < len(losses[0].get('Total', [])):
+            self.__plot_train_split(losses[0], "Loss.png",    "Mean Squared Error", self.split_epoch)
+            self.__plot_train_split(losses[1], "LogLoss.png", "Loss (Log-Likelihood)", self.split_epoch)
+        else:
+            self.__plot_train(losses[0], "Loss.png",    "Mean Squared Error")
+            self.__plot_train(losses[1], "LogLoss.png", "Loss (Log-Likelihood)")
 
     def __wait_input(self, key):
         """ Start a loop that will run until the user enters key """

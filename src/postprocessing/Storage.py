@@ -179,6 +179,8 @@ class Storage():
             self.__write_par_line(outfile, "NUM_POINTS\n", par.num_points)
             self.__write_par_line(outfile, "UNCERTAINTY\n", par.uncertainty)
             self.__write_par_line(outfile, "UTILS\n", par.utils)
+            if par.init is not None:
+                self.__write_par_line(outfile, "INIT\n", par.param_init)
             self.__write_par_line(outfile, str(par.method).upper() +"\n", par.param_method)
 
     def save_errors(self, errors):
