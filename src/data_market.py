@@ -730,8 +730,8 @@ def main():
     parser.add_argument(
         "--trade_date",
         type=str,
-        default=None,
-        help="Trade date for tushare (YYYYMMDD), default: latest trading day"
+        default="20251231",
+        help="Trade date for tushare (YYYYMMDD), default: 20251231"
     )
     parser.add_argument(
         "--tushare_token",
@@ -742,10 +742,9 @@ def main():
     parser.add_argument(
         "--problem",
         type=str,
-        choices=["inverse", "american_forward"],
-        default="inverse",
-        help="Problem type: 'inverse' (volatility calibration) or "
-             "'american_forward' (PDE-constrained price surface fitting)"
+        choices=["inverse", "american_forward", "both"],
+        default="both",
+        help="Problem type: 'inverse', 'american_forward', or 'both' (default: both)"
     )
     parser.add_argument(
         "--output_dir",
@@ -795,11 +794,22 @@ def main():
     if args.problem == "american_forward":
         output_dir = args.output_dir if args.output_dir else AMERICAN_DATA_DIR
         preprocess_american_forward(data, output_dir, args.r)
+        print(f"\nData saved to: {output_dir}")
+    elif args.problem == "both":
+        # Generate data for both forward and inverse problems
+        inv_dir = args.output_dir if args.output_dir else DATA_DIR
+        fwd_dir = AMERICAN_DATA_DIR
+        print("\n===== 生成反问题数据（波动率校准） =====")
+        preprocess_data(data, inv_dir, args.r)
+        print(f"反问题数据保存至: {inv_dir}")
+        print("\n===== 生成正问题数据（美式期权定价） =====")
+        preprocess_american_forward(data, fwd_dir, args.r)
+        print(f"正问题数据保存至: {fwd_dir}")
     else:  # inverse (volatility calibration)
         output_dir = args.output_dir if args.output_dir else DATA_DIR
         preprocess_data(data, output_dir, args.r)
+        print(f"\nData saved to: {output_dir}")
 
-    print(f"\nData saved to: {output_dir}")
     print("You can now run training with: python src/main.py")
 
 

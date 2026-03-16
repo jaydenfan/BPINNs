@@ -298,11 +298,12 @@ class BlackScholes_RealMarket(BlackScholes1D_Inverse):
     """
     name = "BlackScholes_RealMarket"
     physics = {
-        "sigma": 0.20,  # Prior mean for volatility
-        "r": 0.03,      # Risk-free rate (China)
-        "K": 1.0,       # Normalized (moneyness formulation)
-        "T": 1.1,       # Max calendar time (slightly > max tau)
-        "option_type": "call"  # "call" or "put" for American constraint
+        "sigma": _inv_sigma,    # Prior mean for volatility (from metadata)
+        "r": 0.03,              # Risk-free rate (China)
+        "K": 1.0,               # Normalized (moneyness formulation)
+        "T": _inv_T_max,        # T_max from market data
+        "option_type": "call",
+        "futures_model": True   # Black (1976) PDE: no drift for futures
     }
     mesh = {
         "mesh_type": "sobol",
@@ -312,9 +313,9 @@ class BlackScholes_RealMarket(BlackScholes1D_Inverse):
     }
     # Domain: (moneyness, calendar time t)
     domains = {
-        "sol": [[(0.85, 1.15), (0.0, 1.1)]],
-        "par": [[(0.85, 1.15), (0.0, 1.1)]],
-        "full": [(0.85, 1.15), (0.0, 1.1)]
+        "sol": [[(0.85, 1.15), (0.0, _inv_T_max)]],
+        "par": [[(0.85, 1.15), (0.0, _inv_T_max)]],
+        "full": [(0.85, 1.15), (0.0, _inv_T_max)]
     }
 
     @property
@@ -518,9 +519,30 @@ def _read_american_meta(key, default):
     return default
 
 
-# Read once at import time (after data_market.py --problem american_forward has run)
+# Read once at import time (after data_market.py has run)
 _amer_sigma = _read_american_meta('mean_IV', default=0.30)
 _amer_T_max = _read_american_meta('T_max',   default=1.10)
+
+
+def _read_inv_meta(key, default):
+    """
+    Read a scalar value from BlackScholes_RealMarket/metadata.txt.
+    Returns `default` if the file does not exist (data not yet generated).
+    """
+    meta_path = os.path.join(
+        os.path.dirname(__file__), '..', '..', '..', 'data',
+        'BlackScholesInv', 'BlackScholes_RealMarket', 'metadata.txt')
+    try:
+        with open(meta_path) as fh:
+            for line in fh:
+                if line.startswith(f"{key}:"):
+                    return float(line.split(':', 1)[1].strip())
+    except FileNotFoundError:
+        pass
+    return default
+
+_inv_sigma = _read_inv_meta('IV_mean', default=0.20)
+_inv_T_max = _read_inv_meta('T_max',   default=1.10)
 
 
 # ---------------------------------------------------------------------------

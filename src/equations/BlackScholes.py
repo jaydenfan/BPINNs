@@ -247,6 +247,8 @@ class BlackScholesInverse(Equation):
         self.option_type = par.physics.get("option_type", "call")
         # Strike in normalized formulation (K=1 for moneyness)
         self.K = par.physics.get("K", 1.0)
+        # If True, use Black (1976) futures PDE: drop the r*S*∂V/∂S drift term.
+        self.futures_model = par.physics.get("futures_model", False)
 
     @property
     def phys_coeff(self):
@@ -302,10 +304,17 @@ class BlackScholesInverse(Equation):
 
         # PDE residual with learned volatility
         sigma_sq = sigma ** 2
-        residual = (dV_dt +
-                    0.5 * sigma_sq * (S ** 2) * d2V_dS2 +
-                    r * S * dV_dS -
-                    r * V)
+        if self.futures_model:
+            # Black (1976) PDE for futures options: no drift term r*S*∂V/∂S
+            residual = (dV_dt +
+                        0.5 * sigma_sq * (S ** 2) * d2V_dS2 -
+                        r * V)
+        else:
+            # Standard BS PDE: includes drift term
+            residual = (dV_dt +
+                        0.5 * sigma_sq * (S ** 2) * d2V_dS2 +
+                        r * S * dV_dS -
+                        r * V)
 
         # Normalize residual by characteristic PDE scale to prevent loss explosion
         # Use actual S scale from input data (adapts to both S~100 and moneyness~1)
