@@ -280,6 +280,54 @@ class BlackScholes_LocalVol(BlackScholes1D_Inverse):
         return {"u": u_func, "f": f_func}
 
 
+# ---------------------------------------------------------------------------
+# Helper: read sigma and T_max from pre-generated market metadata
+# ---------------------------------------------------------------------------
+
+def _read_american_meta(key, default):
+    """
+    Read a scalar value from BlackScholes_AmericanCall_Real/metadata.txt.
+    Returns `default` if the file does not exist (data not yet generated).
+    """
+    meta_path = os.path.join(
+        os.path.dirname(__file__), '..', '..', '..', 'data',
+        'BlackScholesAmerican', 'BlackScholes_AmericanCall_Real', 'metadata.txt')
+    try:
+        with open(meta_path) as fh:
+            for line in fh:
+                if line.startswith(f"{key}:"):
+                    return float(line.split(':', 1)[1].strip())
+    except FileNotFoundError:
+        pass
+    return default
+
+
+# Read once at import time (after data_market.py has run)
+_amer_sigma = _read_american_meta('mean_IV', default=0.30)
+_amer_T_max = _read_american_meta('T_max',   default=1.10)
+
+
+def _read_inv_meta(key, default):
+    """
+    Read a scalar value from BlackScholes_RealMarket/metadata.txt.
+    Returns `default` if the file does not exist (data not yet generated).
+    """
+    meta_path = os.path.join(
+        os.path.dirname(__file__), '..', '..', '..', 'data',
+        'BlackScholesInv', 'BlackScholes_RealMarket', 'metadata.txt')
+    try:
+        with open(meta_path) as fh:
+            for line in fh:
+                if line.startswith(f"{key}:"):
+                    return float(line.split(':', 1)[1].strip())
+    except FileNotFoundError:
+        pass
+    return default
+
+_inv_sigma = _read_inv_meta('IV_mean', default=0.20)
+_inv_T_max = _read_inv_meta('T_max',   default=1.10)
+
+
 @dataclass
 class BlackScholes_RealMarket(BlackScholes1D_Inverse):
     """
@@ -495,54 +543,6 @@ class BlackScholes_AmericanPut(BlackScholes1D_AmericanForward):
             return [np.full_like(m, sigma, dtype=np.float64)]
 
         return {"u": u_func, "f": f_func}
-
-
-# ---------------------------------------------------------------------------
-# Helper: read σ and T_max from pre-generated market metadata
-# ---------------------------------------------------------------------------
-
-def _read_american_meta(key, default):
-    """
-    Read a scalar value from BlackScholes_AmericanCall_Real/metadata.txt.
-    Returns `default` if the file does not exist (data not yet generated).
-    """
-    meta_path = os.path.join(
-        os.path.dirname(__file__), '..', '..', '..', 'data',
-        'BlackScholesAmerican', 'BlackScholes_AmericanCall_Real', 'metadata.txt')
-    try:
-        with open(meta_path) as fh:
-            for line in fh:
-                if line.startswith(f"{key}:"):
-                    return float(line.split(':', 1)[1].strip())
-    except FileNotFoundError:
-        pass
-    return default
-
-
-# Read once at import time (after data_market.py has run)
-_amer_sigma = _read_american_meta('mean_IV', default=0.30)
-_amer_T_max = _read_american_meta('T_max',   default=1.10)
-
-
-def _read_inv_meta(key, default):
-    """
-    Read a scalar value from BlackScholes_RealMarket/metadata.txt.
-    Returns `default` if the file does not exist (data not yet generated).
-    """
-    meta_path = os.path.join(
-        os.path.dirname(__file__), '..', '..', '..', 'data',
-        'BlackScholesInv', 'BlackScholes_RealMarket', 'metadata.txt')
-    try:
-        with open(meta_path) as fh:
-            for line in fh:
-                if line.startswith(f"{key}:"):
-                    return float(line.split(':', 1)[1].strip())
-    except FileNotFoundError:
-        pass
-    return default
-
-_inv_sigma = _read_inv_meta('IV_mean', default=0.20)
-_inv_T_max = _read_inv_meta('T_max',   default=1.10)
 
 
 # ---------------------------------------------------------------------------
