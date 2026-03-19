@@ -351,7 +351,7 @@ class BlackScholes_RealMarket(BlackScholes1D_Inverse):
         "K": 1.0,               # Normalized (moneyness formulation)
         "T": _inv_T_max,        # T_max from market data
         "option_type": "call",
-        "futures_model": True   # Black (1976) PDE: no drift for futures
+        "futures_model": False  # Use standard BS with drift for inverse (stronger PDE constraint)
     }
     mesh = {
         "mesh_type": "sobol",
