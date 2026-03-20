@@ -14,9 +14,9 @@
 	},
 
 	"uncertainty":{
-		"sol" : 0.03,
-		"par" : 0.01,
-		"bnd" : 0.03,
+		"sol" : 0.02,
+		"par" : 0.015,
+		"bnd" : 0.02,
 		"pde" : 0.1,
 		"american": 0.05
 	},
@@ -37,9 +37,9 @@
 	},
 
 	"loss_weights":{
-		"data_u": 5.0,
-		"data_f": 15.0,
-		"data_b": 1.0,
+		"data_u": 8.0,
+		"data_f": 12.0,
+		"data_b": 2.0,
 		"pde":    0.3,
 		"prior":  0.02,
 		"american": 0.2
