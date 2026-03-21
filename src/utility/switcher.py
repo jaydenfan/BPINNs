@@ -37,6 +37,14 @@ def switch_dataset(problem, case_name):
                 case "americanput":  return data.BlackScholes_AmericanPut()
                 case "americanreal": return data.BlackScholes_AmericanCall_Real()
                 case _ :  raise Exception("This case test does not exist!")
+        case "TwoAssetAmerican":
+            match case_name:
+                case "basket2d": return data.TwoAsset_AmericanPut()
+                case _ :  raise Exception("This case test does not exist!")
+        case "TwoAssetAmericanInv":
+            match case_name:
+                case "basket2dinv": return data.TwoAsset_AmericanPutInv()
+                case _ :  raise Exception("This case test does not exist!")
         case _ : raise Exception(f"This dataset configuration does not exist: {problem}")
 
 def switch_equation(equation):
@@ -48,6 +56,8 @@ def switch_equation(equation):
         case "BlackScholes":    return eq.BlackScholes
         case "BlackScholesInv": return eq.BlackScholesInverse
         case "BlackScholesAmerican": return eq.BlackScholesAmericanForward
+        case "TwoAssetAmerican":    return eq.TwoAssetAmericanForward
+        case "TwoAssetAmericanInv": return eq.TwoAssetAmericanInverse
         case _ : raise Exception(f"This equation does not exist: {equation}")
 
 def switch_configuration(name, test_mode=False):
@@ -55,7 +65,9 @@ def switch_configuration(name, test_mode=False):
     best_cases = [None, "ADAM_lap_2d", "ADAM_pde_osc", "ADAM_reg_osc", "ADAM_reg_cos", "HMC_lap_cos",
                 "HMC_lap_sin", "HMC_pde_osc", "HMC_reg_cos", "HMC_reg_sin", "SVGD_reg_cos", "VI_reg_cos",
                 "HMC_bs_call", "HMC_bs_inv", "ADAM_bs_call", "SVGD_bs_inv", "HMC_bs_real",
-                "ADAM_bs_american", "ADAM_bs_american_real"]
+                "ADAM_bs_american", "ADAM_bs_american_real",
+                "HMC_2asset_fwd", "HMC_2asset_inv",
+                "ADAM_2asset_fwd"]
 
     config_folder = "test_models/" if test_mode else "best_models/"
     config_list   =  test_cases    if test_mode else  best_cases

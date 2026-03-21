@@ -85,7 +85,8 @@ class Dataset:
         for key in self.data_all:
             if key.startswith("dom"): continue
             mean, std = self.norm_coeff[f"{key[:3]}_mean"], self.norm_coeff[f"{key[:3]}_std"]
-            self.__data_all[key] = (self.__data_all[key] - mean) / std
+            std_safe = np.where(std < 1e-8, 1.0, std)   # avoid div-by-zero on constant fields
+            self.__data_all[key] = (self.__data_all[key] - mean) / std_safe
 
     def denormalize_dataset(self):
         for key in self.data_all:

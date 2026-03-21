@@ -21,7 +21,11 @@ class PredNN(PhysNN):
         self.nn_params = theta
         u, f = self.forward(inputs)
         u_denorm = u * self.u_coeff[1] + self.u_coeff[0]
-        f_denorm = f * self.f_coeff[1] + self.f_coeff[0] 
+        # Guard: skip denorm when n_out_par=0 (f is an empty tensor)
+        if f.shape[-1] > 0:
+            f_denorm = f * self.f_coeff[1] + self.f_coeff[0]
+        else:
+            f_denorm = f
         return u_denorm, f_denorm
     
     def __predict(self, inputs, n_thetas = None):
@@ -53,16 +57,23 @@ class PredNN(PhysNN):
         return mean, std
 
     def __compute_UQ(self, function_confidence):
-        """ 
+        """
         Returns a dictionary containing quantifications of the uncertainity of results:
         - Mean standard deviation on solution and parametric field
         - Max standard deviation on solution and paramteric field
         """
+        par_std = function_confidence["par_std"]
+        if par_std.shape[-1] > 0:
+            uq_par_mean = np.mean(par_std, axis=0) / self.f_coeff[1]
+            uq_par_max  = np.max( par_std, axis=0) / self.f_coeff[1]
+        else:
+            uq_par_mean = np.array([])
+            uq_par_max  = np.array([])
         u_q = {
             "uq_sol_mean" : np.mean(function_confidence["sol_std"], axis = 0) / self.u_coeff[1],
-            "uq_par_mean" : np.mean(function_confidence["par_std"], axis = 0) / self.f_coeff[1],
+            "uq_par_mean" : uq_par_mean,
             "uq_sol_max"  : np.max(function_confidence["sol_std"], axis = 0)  / self.u_coeff[1],
-            "uq_par_max"  : np.max(function_confidence["par_std"], axis = 0)  / self.f_coeff[1]}
+            "uq_par_max"  : uq_par_max}
         return u_q
 
     def __metric(self, x, y):
@@ -76,15 +87,20 @@ class PredNN(PhysNN):
         sol_NN, par_NN = function_confidence["sol_NN"], function_confidence["par_NN"]
 
         error_sol = self.__metric(sol_NN, sol_true)
-        error_par = self.__metric(par_NN, par_true)
         norm_sol  = self.__metric(sol_true, tf.zeros_like(sol_true))
-        norm_par  = self.__metric(par_true, tf.zeros_like(par_true))
+
+        # Guard: skip par error when n_out_par=0 (par_NN is empty)
+        if par_NN.shape[-1] > 0 and par_true.shape[-1] > 0:
+            error_par = self.__metric(par_NN, par_true)
+            norm_par  = self.__metric(par_true, tf.zeros_like(par_true))
+            rel_error_par = np.divide(error_par, norm_par)
+        else:
+            rel_error_par = np.array([])
 
         err = {
             "error_sol" : np.divide(error_sol, norm_sol),
-            "error_par" : np.divide(error_par, norm_par)
+            "error_par" : rel_error_par
             }
-
         return err
     
     def mean_and_std(self, inputs):

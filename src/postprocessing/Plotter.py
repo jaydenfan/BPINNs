@@ -283,7 +283,12 @@ class Plotter():
             # ADAM panel: log x-axis; HMC panel: linear x-axis
             if is_adam:
                 ax.set_xscale('log')
-            ax.set_yscale('log')
+            # Use log y-scale only if there are finite positive values
+            all_vals = np.concatenate([np.asarray(v[data_slice]).ravel()
+                                       for v in losses.values()])
+            finite_pos = all_vals[np.isfinite(all_vals) & (all_vals > 0)]
+            if len(finite_pos) > 0:
+                ax.set_yscale('log')
             ax.set_xlabel(xlabel)
             ax.set_ylabel(title)
             ax.legend(prop={'size': 8})

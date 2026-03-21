@@ -62,7 +62,7 @@
 	},
 
 	"ADAM_0":{
-		"epochs" : 12000,
+		"epochs" : 8000,
 		"burn_in": 3000,
 		"beta_1" : 0.9,
 		"beta_2" : 0.999,
@@ -73,7 +73,7 @@
 	},
 
 	"HMC":{
-		"epochs" : 500,
+		"epochs" : 200,
 		"burn_in": 50,
 		"HMC_skip" : 3,
 		"HMC_L"  : 100,

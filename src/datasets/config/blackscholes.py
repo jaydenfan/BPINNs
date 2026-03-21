@@ -1,4 +1,5 @@
-from ..template import BlackScholes1D_Forward, BlackScholes1D_Inverse, BlackScholes1D_AmericanForward
+from ..template import (BlackScholes1D_Forward, BlackScholes1D_Inverse, BlackScholes1D_AmericanForward,
+                        BlackScholes2D_AmericanForward, BlackScholes2D_AmericanInverse)
 from dataclasses import dataclass
 import numpy as np
 from scipy.stats import norm
@@ -351,7 +352,7 @@ class BlackScholes_RealMarket(BlackScholes1D_Inverse):
         "K": 1.0,               # Normalized (moneyness formulation)
         "T": _inv_T_max,        # T_max from market data
         "option_type": "call",
-        "futures_model": False  # Use standard BS with drift for inverse (stronger PDE constraint)
+        "futures_model": True   # Black (1976) PDE: no drift term for futures (INE crude oil)
     }
     mesh = {
         "mesh_type": "sobol",
@@ -607,5 +608,270 @@ class BlackScholes_AmericanCall_Real(BlackScholes1D_AmericanForward):
         def f_func(x):
             m = np.asarray(x[0])
             return [np.full_like(m, sigma, dtype=np.float64)]
+
+        return {"u": u_func, "f": f_func}
+
+
+# ---------------------------------------------------------------------------
+# Two-Asset American Option – Monte Carlo reference solver
+# ---------------------------------------------------------------------------
+
+def _mc_two_asset_american(S1, S2, K, T, t, r, sigma1, sigma2, rho,
+                            option_type="put", n_paths=50000, n_steps=50, seed=42):
+    """
+    Price a two-asset basket American option via Longstaff-Schwartz LSM.
+
+    Basket: A = (S1 + S2) / 2
+    Payoff: put  -> max(K - A, 0)
+            call -> max(A - K, 0)
+
+    Args:
+        S1, S2     : scalar spot prices
+        K          : strike
+        T          : maturity
+        t          : current calendar time (tau = T - t)
+        r          : risk-free rate
+        sigma1/2   : volatilities
+        rho        : correlation
+        option_type: "put" or "call"
+        n_paths    : number of MC paths
+        n_steps    : number of exercise dates
+
+    Returns:
+        Scalar option price.
+    """
+    tau = T - t
+    if tau <= 1e-10:
+        A = (S1 + S2) / 2.0
+        if option_type == "put":
+            return float(max(K - A, 0.0))
+        return float(max(A - K, 0.0))
+
+    rng  = np.random.default_rng(seed)
+    dt   = tau / n_steps
+    disc = np.exp(-r * dt)
+
+    # Cholesky decomposition for correlated BMs
+    cov  = np.array([[1.0, rho], [rho, 1.0]])
+    L    = np.linalg.cholesky(cov)
+
+    # Simulate paths  (n_steps, n_paths, 2)
+    dW = rng.standard_normal((n_steps, n_paths, 2)) @ L.T  # correlated increments
+    drift1 = (r - 0.5 * sigma1**2) * dt
+    drift2 = (r - 0.5 * sigma2**2) * dt
+    vol1   = sigma1 * np.sqrt(dt)
+    vol2   = sigma2 * np.sqrt(dt)
+
+    path1 = np.empty((n_steps + 1, n_paths))
+    path2 = np.empty((n_steps + 1, n_paths))
+    path1[0] = S1
+    path2[0] = S2
+    for i in range(n_steps):
+        path1[i + 1] = path1[i] * np.exp(drift1 + vol1 * dW[i, :, 0])
+        path2[i + 1] = path2[i] * np.exp(drift2 + vol2 * dW[i, :, 1])
+
+    basket = (path1 + path2) / 2.0   # (n_steps+1, n_paths)
+
+    if option_type == "put":
+        payoff = np.maximum(K - basket, 0.0)
+    else:
+        payoff = np.maximum(basket - K, 0.0)
+
+    # LSM backward induction
+    cash_flow = payoff[-1].copy()                           # terminal payoff
+
+    for step in range(n_steps - 1, 0, -1):
+        cash_flow *= disc                                   # discount one step
+        itm = payoff[step] > 0                             # in-the-money mask
+        if itm.sum() < 10:
+            continue
+        # Basis functions: [1, A, A², S1, S2]
+        A_itm = basket[step, itm]
+        X = np.column_stack([
+            np.ones(itm.sum()),
+            A_itm,
+            A_itm**2,
+            path1[step, itm],
+            path2[step, itm]
+        ])
+        y     = cash_flow[itm]
+        coef, *_ = np.linalg.lstsq(X, y, rcond=None)
+        cv    = X @ coef                                   # continuation value
+        ex    = payoff[step, itm] > cv                    # exercise decision
+        cash_flow[itm] = np.where(ex, payoff[step, itm], cash_flow[itm])
+
+    return float(np.mean(cash_flow) * disc)  # discount back one step (step 0 already discounted)
+
+
+def _mc_two_asset_grid(S1_arr, S2_arr, t_arr, K, T, r, sigma1, sigma2, rho,
+                       option_type="put", n_paths=20000, n_steps=40, base_seed=42):
+    """
+    Vectorised wrapper: compute prices for arrays of (S1, S2, t).
+    Uses a different random seed per point to avoid correlation artefacts.
+    """
+    S1_flat = np.asarray(S1_arr, dtype=np.float64).ravel()
+    S2_flat = np.asarray(S2_arr, dtype=np.float64).ravel()
+    t_flat  = np.asarray(t_arr,  dtype=np.float64).ravel()
+    prices  = np.empty(len(S1_flat), dtype=np.float64)
+
+    for i, (s1, s2, t) in enumerate(zip(S1_flat, S2_flat, t_flat)):
+        prices[i] = _mc_two_asset_american(
+            s1, s2, K, T, t, r, sigma1, sigma2, rho,
+            option_type=option_type,
+            n_paths=n_paths, n_steps=n_steps,
+            seed=base_seed + i
+        )
+    return prices.reshape(np.asarray(S1_arr).shape)
+
+
+# ---------------------------------------------------------------------------
+# Two-Asset American Put – Forward Problem Configuration
+# ---------------------------------------------------------------------------
+
+@dataclass
+class TwoAsset_AmericanPut(BlackScholes2D_AmericanForward):
+    """
+    Two-Asset Basket American Put – Forward Problem (simulated data).
+
+    PDE (basket put, equity model):
+        ∂V/∂t + ½σ₁²S₁²∂²V/∂S₁² + ½σ₂²S₂²∂²V/∂S₂²
+               + ρσ₁σ₂S₁S₂∂²V/∂S₁∂S₂
+               + rS₁∂V/∂S₁ + rS₂∂V/∂S₂ - rV ≤ 0
+        V(S₁,S₂,t) ≥ max(K - (S₁+S₂)/2, 0)
+
+    Reference prices generated by Longstaff-Schwartz Monte Carlo.
+    Training data: reference prices + small Gaussian noise.
+
+    Domain (moneyness formulation, K=1):
+        S₁ ∈ [0.70, 1.30],  S₂ ∈ [0.70, 1.30],  t ∈ [0.0, 1.0]
+    """
+    name    = "TwoAsset_AmericanPut"
+    physics = {
+        "sigma1":      0.25,   # volatility asset 1
+        "sigma2":      0.30,   # volatility asset 2
+        "rho":         0.50,   # correlation
+        "r":           0.05,   # risk-free rate
+        "K":           1.0,    # strike (moneyness formulation)
+        "T":           1.0,    # maturity (1 year)
+        "option_type": "put"
+    }
+    mesh = {
+        "mesh_type": "sobol",
+        "test_res":   16,      # 16³ = 4096 test points
+        "inner_res": 512,
+        "outer_res":  16
+    }
+    # Domain: (S1, S2, t)
+    domains = {
+        "sol": [[(0.70, 1.30), (0.70, 1.30), (0.0, 1.0)]],
+        "par": [[(0.70, 1.30), (0.70, 1.30), (0.0, 1.0)]],
+        "full":  [(0.70, 1.30), (0.70, 1.30), (0.0, 1.0)]
+    }
+
+    @property
+    def values(self):
+        sigma1      = self.physics["sigma1"]
+        sigma2      = self.physics["sigma2"]
+        rho         = self.physics["rho"]
+        r           = self.physics["r"]
+        K           = self.physics["K"]
+        T           = self.physics["T"]
+        option_type = self.physics["option_type"]
+
+        def u_func(x):
+            """
+            Two-asset American put price via LSM Monte Carlo.
+            x[0]=S1_array, x[1]=S2_array, x[2]=t_array
+            """
+            S1 = np.asarray(x[0])
+            S2 = np.asarray(x[1])
+            t  = np.asarray(x[2])
+            V  = _mc_two_asset_grid(S1, S2, t, K, T, r, sigma1, sigma2, rho,
+                                    option_type=option_type)
+            return [V]
+
+        def f_func(x):
+            """
+            Dummy volatility field for normalisation stats (n_out_par=0, not fitted).
+            Returns a single array consistent with the forward-problem convention.
+            """
+            S1 = np.asarray(x[0])
+            return [np.full_like(S1, sigma1, dtype=np.float64)]
+
+        return {"u": u_func, "f": f_func}
+
+
+# ---------------------------------------------------------------------------
+# Two-Asset American Put – Inverse Problem Configuration
+# ---------------------------------------------------------------------------
+
+@dataclass
+class TwoAsset_AmericanPutInv(BlackScholes2D_AmericanInverse):
+    """
+    Two-Asset Basket American Put – Inverse Problem (simulated data).
+
+    Given noisy option prices V (generated from known σ₁=0.25, σ₂=0.30),
+    recover the volatility surfaces σ₁(S₁,S₂,t) and σ₂(S₁,S₂,t).
+
+    The network outputs [V, σ₁, σ₂]:  n_out_sol=1, n_out_par=2
+    ρ = 0.50 and r = 0.05 are treated as known constants.
+
+    True volatilities are spatially uniform constants with small additive noise
+    (noise level controlled by uncertainty.par in the JSON config).
+    """
+    name    = "TwoAsset_AmericanPutInv"
+    physics = {
+        "sigma1":      0.25,
+        "sigma2":      0.30,
+        "rho":         0.50,
+        "r":           0.05,
+        "K":           1.0,
+        "T":           1.0,
+        "option_type": "put"
+    }
+    mesh = {
+        "mesh_type": "sobol",
+        "test_res":   16,
+        "inner_res": 512,
+        "outer_res":  16
+    }
+    domains = {
+        "sol": [[(0.70, 1.30), (0.70, 1.30), (0.0, 1.0)]],
+        "par": [[(0.70, 1.30), (0.70, 1.30), (0.0, 1.0)]],
+        "full":  [(0.70, 1.30), (0.70, 1.30), (0.0, 1.0)]
+    }
+
+    @property
+    def values(self):
+        sigma1      = self.physics["sigma1"]
+        sigma2      = self.physics["sigma2"]
+        rho         = self.physics["rho"]
+        r           = self.physics["r"]
+        K           = self.physics["K"]
+        T           = self.physics["T"]
+        option_type = self.physics["option_type"]
+
+        def u_func(x):
+            """
+            Two-asset American put prices (training targets for V).
+            """
+            S1 = np.asarray(x[0])
+            S2 = np.asarray(x[1])
+            t  = np.asarray(x[2])
+            V  = _mc_two_asset_grid(S1, S2, t, K, T, r, sigma1, sigma2, rho,
+                                    option_type=option_type)
+            return [V]
+
+        def f_func(x):
+            """
+            True volatility fields (σ₁, σ₂) — training targets for the parameter field.
+            Small S-dependent spatial variation ensures std > 0 for normalization.
+            σ₁(S₁,S₂) ≈ sigma1 + 0.02*(S₁-1),  σ₂(S₁,S₂) ≈ sigma2 + 0.02*(S₂-1)
+            """
+            S1 = np.asarray(x[0])
+            S2 = np.asarray(x[1])
+            sig1 = np.full_like(S1, sigma1, dtype=np.float64) + 0.02 * (S1 - 1.0)
+            sig2 = np.full_like(S2, sigma2, dtype=np.float64) + 0.02 * (S2 - 1.0)
+            return [sig1, sig2]
 
         return {"u": u_func, "f": f_func}

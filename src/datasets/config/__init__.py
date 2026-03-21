@@ -4,4 +4,5 @@ from .oscillator   import Oscillator1D
 from .blackscholes import (BlackScholes_EuroCall, BlackScholes_EuroCall_Sparse,
                            BlackScholes_VolCalib, BlackScholes_LocalVol,
                            BlackScholes_RealMarket, BlackScholes_AmericanPut,
-                           BlackScholes_AmericanCall_Real)
+                           BlackScholes_AmericanCall_Real,
+                           TwoAsset_AmericanPut, TwoAsset_AmericanPutInv)

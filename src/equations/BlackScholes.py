@@ -380,3 +380,199 @@ class BlackScholesInverse(Equation):
         penalty = violation / tf.maximum(V_std, 1e-8)
 
         return penalty
+
+
+class TwoAssetAmericanForward(Equation):
+    """
+    Two-asset American option forward problem (σ₁, σ₂, ρ, r are known constants).
+
+    Free-boundary PDE (LCP formulation) for basket put option:
+        ∂V/∂t + ½σ₁²S₁²∂²V/∂S₁² + ½σ₂²S₂²∂²V/∂S₂²
+               + ρσ₁σ₂S₁S₂∂²V/∂S₁∂S₂
+               + rS₁∂V/∂S₁ + rS₂∂V/∂S₂ - rV ≤ 0
+        V(S₁,S₂,t) ≥ payoff(S₁,S₂)
+
+    Hard constraint via output transform:
+        V_norm = payoff_norm(S₁,S₂) + softplus(ũ)
+    enforces V ≥ payoff everywhere analytically.
+
+    Input:  inputs[:,0]=S₁, inputs[:,1]=S₂, inputs[:,2]=t
+    Output: V_norm (normalized basket option price)
+    """
+
+    def __init__(self, par):
+        super().__init__(par)
+        p = par.physics
+        self.phys["sigma1"]      = p["sigma1"]
+        self.phys["sigma2"]      = p["sigma2"]
+        self.phys["rho"]         = p["rho"]
+        self.phys["r"]           = p["r"]
+        self.K                   = p.get("K", 1.0)
+        self.option_type         = p.get("option_type", "put")
+
+    @property
+    def norm_coeff(self):
+        return self.norm
+
+    @norm_coeff.setter
+    def norm_coeff(self, norm):
+        self.norm["V_std"]  = norm["sol_std"]
+        self.norm["V_mean"] = norm["sol_mean"]
+
+    def _payoff_norm(self, S1, S2):
+        """
+        Basket payoff in normalized V-space.
+          put:  max(K - (S1+S2)/2, 0)
+          call: max((S1+S2)/2 - K, 0)
+        """
+        K      = tf.cast(self.K,              tf.float32)
+        V_std  = tf.cast(self.norm["V_std"],  tf.float32)
+        V_mean = tf.cast(self.norm["V_mean"], tf.float32)
+        basket = (S1 + S2) / 2.0
+        if self.option_type == "put":
+            payoff_phys = tf.maximum(K - basket, 0.0)
+        else:
+            payoff_phys = tf.maximum(basket - K, 0.0)
+        return (payoff_phys - V_mean) / tf.maximum(V_std, 1e-8)
+
+    def transform_output(self, u_tilde, inputs):
+        """
+        Hard-constraint output transformation:
+            V_norm = payoff_norm(S1,S2) + softplus(ũ)
+        Called inside PhysNN.forward().
+        """
+        S1 = tf.cast(inputs[:, 0:1], tf.float32)
+        S2 = tf.cast(inputs[:, 1:2], tf.float32)
+        return self._payoff_norm(S1, S2) + tf.math.softplus(u_tilde)
+
+    def comp_residual(self, inputs, out_sol, out_par, tape):
+        """
+        PDE residual for two-asset BS:
+            LV = ∂V/∂t + ½σ₁²S₁²∂²V/∂S₁² + ½σ₂²S₂²∂²V/∂S₂²
+                       + ρσ₁σ₂S₁S₂∂²V/∂S₁∂S₂
+                       + rS₁∂V/∂S₁ + rS₂∂V/∂S₂ - rV
+        Residual divided by char_scale for numerical stability.
+        """
+        S1    = inputs[:, 0:1]
+        S2    = inputs[:, 1:2]
+        sigma1 = self.phys["sigma1"]
+        sigma2 = self.phys["sigma2"]
+        rho    = self.phys["rho"]
+        r      = self.phys["r"]
+
+        V_list = Operators.tf_unpack(out_sol)
+        grad_V = Operators.gradient_scalar(tape, V_list[0], inputs)   # (N, 3)
+        dV_dS1 = grad_V[:, 0:1]
+        dV_dS2 = grad_V[:, 1:2]
+        dV_dt  = grad_V[:, 2:3]
+
+        # Second-order: ∂²V/∂S₁², ∂²V/∂S₁∂S₂
+        grad_dV_dS1 = Operators.gradient_scalar(tape, dV_dS1, inputs)
+        d2V_dS1_2   = grad_dV_dS1[:, 0:1]   # ∂²V/∂S₁²
+        d2V_dS1dS2  = grad_dV_dS1[:, 1:2]   # ∂²V/∂S₁∂S₂
+
+        # Second-order: ∂²V/∂S₂²
+        grad_dV_dS2 = Operators.gradient_scalar(tape, dV_dS2, inputs)
+        d2V_dS2_2   = grad_dV_dS2[:, 1:2]   # ∂²V/∂S₂²
+
+        residual = (dV_dt
+                    + 0.5 * sigma1**2 * S1**2 * d2V_dS1_2
+                    + 0.5 * sigma2**2 * S2**2 * d2V_dS2_2
+                    + rho * sigma1 * sigma2 * S1 * S2 * d2V_dS1dS2
+                    + r * S1 * dV_dS1
+                    + r * S2 * dV_dS2
+                    - r * out_sol)
+
+        S_mean_sq  = tf.reduce_mean((S1**2 + S2**2) / 2.0)
+        char_scale = tf.maximum(0.5 * ((sigma1**2 + sigma2**2) / 2.0) * S_mean_sq, 1e-6)
+        return residual / char_scale
+
+    def comp_complementarity(self, inputs, out_sol, tape):
+        """
+        Complementarity condition penalty:
+            penalty_i = LV_norm_i * (V_norm_i - payoff_norm_i)
+        """
+        S1 = tf.cast(inputs[:, 0:1], tf.float32)
+        S2 = tf.cast(inputs[:, 1:2], tf.float32)
+        payoff_norm = self._payoff_norm(S1, S2)
+        slack       = out_sol - payoff_norm      # >= 0 by transform_output
+        LV_norm     = self.comp_residual(inputs, out_sol, None, tape)
+        return LV_norm * slack
+
+
+class TwoAssetAmericanInverse(Equation):
+    """
+    Two-asset American option inverse problem.
+    Known: r, option prices V (with noise).
+    Unknown: σ₁(S₁,S₂,t), σ₂(S₁,S₂,t) — local volatility surfaces.
+
+    Network outputs: [V, σ₁, σ₂]   (n_out_sol=1, n_out_par=2)
+
+    PDE:
+        ∂V/∂t + ½σ₁²S₁²∂²V/∂S₁² + ½σ₂²S₂²∂²V/∂S₂²
+               + ρσ₁σ₂S₁S₂∂²V/∂S₁∂S₂
+               + rS₁∂V/∂S₁ + rS₂∂V/∂S₂ - rV = 0
+
+    ρ is treated as a known constant (given in physics config).
+    Input:  inputs[:,0]=S₁, inputs[:,1]=S₂, inputs[:,2]=t
+    """
+
+    def __init__(self, par):
+        super().__init__(par)
+        p = par.physics
+        self.phys["r"]           = p["r"]
+        self.phys["rho"]         = p["rho"]
+        self.K                   = p.get("K", 1.0)
+        self.option_type         = p.get("option_type", "put")
+
+    @property
+    def norm_coeff(self):
+        return self.norm
+
+    @norm_coeff.setter
+    def norm_coeff(self, norm):
+        self.norm["V_std"]      = norm["sol_std"]
+        self.norm["V_mean"]     = norm["sol_mean"]
+        self.norm["sigma_std"]  = norm["par_std"]
+        self.norm["sigma_mean"] = norm["par_mean"]
+
+    def comp_residual(self, inputs, out_sol, out_par, tape):
+        """
+        Residual with learned volatilities σ₁, σ₂ from out_par[:,0:1], out_par[:,1:2].
+        """
+        S1  = inputs[:, 0:1]
+        S2  = inputs[:, 1:2]
+        r   = self.phys["r"]
+        rho = self.phys["rho"]
+
+        # Denormalize volatilities (per-channel indexing: sig_std/sig_mean are shape [2])
+        sig_std  = tf.cast(self.norm["sigma_std"],  tf.float32)
+        sig_mean = tf.cast(self.norm["sigma_mean"], tf.float32)
+        sigma1 = out_par[:, 0:1] * sig_std[0] + sig_mean[0]   # [N,1]
+        sigma2 = out_par[:, 1:2] * sig_std[1] + sig_mean[1]   # [N,1]
+
+        V_list = Operators.tf_unpack(out_sol)
+        grad_V = Operators.gradient_scalar(tape, V_list[0], inputs)
+        dV_dS1 = grad_V[:, 0:1]
+        dV_dS2 = grad_V[:, 1:2]
+        dV_dt  = grad_V[:, 2:3]
+
+        grad_dV_dS1 = Operators.gradient_scalar(tape, dV_dS1, inputs)
+        d2V_dS1_2   = grad_dV_dS1[:, 0:1]
+        d2V_dS1dS2  = grad_dV_dS1[:, 1:2]
+
+        grad_dV_dS2 = Operators.gradient_scalar(tape, dV_dS2, inputs)
+        d2V_dS2_2   = grad_dV_dS2[:, 1:2]
+
+        residual = (dV_dt
+                    + 0.5 * sigma1**2 * S1**2 * d2V_dS1_2
+                    + 0.5 * sigma2**2 * S2**2 * d2V_dS2_2
+                    + rho * sigma1 * sigma2 * S1 * S2 * d2V_dS1dS2
+                    + r * S1 * dV_dS1
+                    + r * S2 * dV_dS2
+                    - r * out_sol)
+
+        sigma_mean = self.norm["sigma_mean"]
+        S_mean_sq  = tf.reduce_mean((S1**2 + S2**2) / 2.0)
+        char_scale = tf.maximum(0.5 * sigma_mean**2 * S_mean_sq, 1e-6)
+        return residual / char_scale
