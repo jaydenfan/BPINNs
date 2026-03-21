@@ -24,16 +24,19 @@ class HMC(Algorithm):
         self.HMC_dt  = param_method["HMC_dt"]
         self.HMC_eta = param_method["HMC_eta"]
         self.grad_clip = param_method.get("grad_clip", 1e4)
+        self.temperature = param_method.get("temperature", 1.0)
         self.selected = list()
 
     def __leapfrog_step(self, old_theta, r, dt):
         """ Performs one leap-frog step starting from previous values of theta/sigma and r/s """
         grad_theta = self.model.grad_loss(self.data_batch, self.__full_loss)
         grad_theta = grad_theta.clip_norm(self.grad_clip)
+        grad_theta = grad_theta * (1.0 / self.temperature)
         r = r - grad_theta * dt / 2
         self.model.nn_params = old_theta + r * dt
         grad_theta = self.model.grad_loss(self.data_batch, self.__full_loss)
         grad_theta = grad_theta.clip_norm(self.grad_clip)
+        grad_theta = grad_theta * (1.0 / self.temperature)
         r = r - grad_theta * dt / 2
         return self.model.nn_params, r
 
@@ -85,7 +88,7 @@ class HMC(Algorithm):
         self.model.nn_params = theta
         u = self.model.loss_total(self.data_batch, self.__full_loss).numpy()
         v_r = r.ssum() / 2
-        return u + v_r
+        return u / self.temperature + v_r
 
     def sample_theta(self, theta_0):
         """ Samples one parameter vector given its previous value """
