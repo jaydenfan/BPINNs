@@ -39,11 +39,13 @@ def switch_dataset(problem, case_name):
                 case _ :  raise Exception("This case test does not exist!")
         case "TwoAssetAmerican":
             match case_name:
-                case "basket2d": return data.TwoAsset_AmericanPut()
+                case "basket2d":    return data.TwoAsset_AmericanPut()
+                case "realmarket":  return data.TwoAsset_RealMarket()
                 case _ :  raise Exception("This case test does not exist!")
         case "TwoAssetAmericanInv":
             match case_name:
-                case "basket2dinv": return data.TwoAsset_AmericanPutInv()
+                case "basket2dinv":    return data.TwoAsset_AmericanPutInv()
+                case "realmarketinv": return data.TwoAsset_RealMarketInv()
                 case _ :  raise Exception("This case test does not exist!")
         case _ : raise Exception(f"This dataset configuration does not exist: {problem}")
 
@@ -67,7 +69,8 @@ def switch_configuration(name, test_mode=False):
                 "HMC_bs_call", "HMC_bs_inv", "ADAM_bs_call", "SVGD_bs_inv", "HMC_bs_real",
                 "ADAM_bs_american", "ADAM_bs_american_real",
                 "HMC_2asset_fwd", "HMC_2asset_inv",
-                "ADAM_2asset_fwd"]
+                "ADAM_2asset_fwd",
+                "HMC_2asset_real_fwd", "HMC_2asset_real_inv"]
 
     config_folder = "test_models/" if test_mode else "best_models/"
     config_list   =  test_cases    if test_mode else  best_cases

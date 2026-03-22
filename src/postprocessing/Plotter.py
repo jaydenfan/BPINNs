@@ -681,22 +681,30 @@ class Plotter():
         """
         For 3D input (S1, S2, t): fix t at several values, show 2D heatmaps
         of Exact | Predicted | Error for one parameter channel.
+        Uses binning to handle scattered (non-grid) data.
         """
-        t_unique = np.unique(np.round(x[:, 2], 6))
-        if len(t_unique) <= n_slices:
-            t_vals = t_unique
-        else:
-            idx = np.linspace(0, len(t_unique) - 1, n_slices, dtype=int)
-            t_vals = t_unique[idx]
+        t_all = x[:, 2]
+        t_min, t_max = t_all.min(), t_all.max()
 
-        n = len(t_vals)
+        # Pick n_slices evenly spaced t centres
+        t_centres = np.linspace(t_min, t_max, n_slices + 2)[1:-1]  # avoid edges
+        # Bin half-width: each bin captures ~1/n_slices of the t range
+        t_hw = (t_max - t_min) / (2.0 * n_slices)
+
+        n = len(t_centres)
         fig, axes = plt.subplots(n, 3, figsize=(15, 4 * n), squeeze=False)
         fig.suptitle(f'{label} at Fixed Time Slices', fontsize=14, y=1.01)
 
-        for i, t_val in enumerate(t_vals):
-            tol = (t_unique[1] - t_unique[0]) / 2.0 if len(t_unique) > 1 else 0.05
-            mask = np.abs(x[:, 2] - t_val) <= tol
-            if mask.sum() < 4: continue
+        for i, t_c in enumerate(t_centres):
+            mask = np.abs(t_all - t_c) <= t_hw
+            if mask.sum() < 10:
+                # Widen bin if too few points
+                mask = np.abs(t_all - t_c) <= t_hw * 3
+            if mask.sum() < 4:
+                for j in range(3):
+                    axes[i][j].text(0.5, 0.5, 'Insufficient data', ha='center', va='center',
+                                    transform=axes[i][j].transAxes)
+                continue
 
             s1 = x[mask, 0]; s2 = x[mask, 1]
             z_ex   = par_ex[mask, channel]
@@ -716,13 +724,13 @@ class Plotter():
                 (z_err,  f'|Error|',            'Reds')
             ]):
                 ax = axes[i][j]
-                Z = griddata(pts, z, (S1G, S2G), method='cubic', fill_value=np.nan)
+                Z = griddata(pts, z, (S1G, S2G), method='linear', fill_value=np.nan)
                 if j < 2:
                     p = ax.pcolormesh(S1G, S2G, Z, cmap=cm, vmin=vmin, vmax=vmax, shading='auto')
                 else:
                     p = ax.pcolormesh(S1G, S2G, Z, cmap=cm, shading='auto')
                 fig.colorbar(p, ax=ax)
-                ax.set_title(f'{ttl}  (t={t_val:.2f})')
+                ax.set_title(f'{ttl}  (t≈{t_c:.2f})')
                 ax.set_xlabel('S₁'); ax.set_ylabel('S₂')
                 ax.set_aspect('equal')
 

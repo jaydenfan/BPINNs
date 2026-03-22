@@ -875,3 +875,51 @@ class TwoAsset_AmericanPutInv(BlackScholes2D_AmericanInverse):
             return [sig1, sig2]
 
         return {"u": u_func, "f": f_func}
+
+
+# ---------------------------------------------------------------------------
+# Two-Asset Real Market Data (CSI300 + SSE50)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class TwoAsset_RealMarket(BlackScholes2D_AmericanForward):
+    name    = "TwoAsset_RealMarket"
+    physics = {
+        "sigma1": 0.1507, "sigma2": 0.1282, "rho": 0.9325,
+        "r": 0.015, "K": 1.0, "T": 0.9945, "option_type": "put"
+    }
+    mesh = {"mesh_type": "sobol", "test_res": 16, "inner_res": 512, "outer_res": 16}
+    domains = {
+        "sol": [[(0.70, 1.30), (0.70, 1.30), (0.0, 0.9945)]],
+        "par": [[(0.70, 1.30), (0.70, 1.30), (0.0, 0.9945)]],
+        "full":  [(0.70, 1.30), (0.70, 1.30), (0.0, 0.9945)]
+    }
+    @property
+    def values(self):
+        sigma1 = self.physics["sigma1"]
+        def u_func(x): return [np.zeros_like(np.asarray(x[0]))]
+        def f_func(x): return [np.full_like(np.asarray(x[0]), sigma1, dtype=np.float64)]
+        return {"u": u_func, "f": f_func}
+
+
+@dataclass
+class TwoAsset_RealMarketInv(BlackScholes2D_AmericanInverse):
+    name    = "TwoAsset_RealMarketInv"
+    physics = {
+        "sigma1": 0.1507, "sigma2": 0.1282, "rho": 0.9325,
+        "r": 0.015, "K": 1.0, "T": 0.9945, "option_type": "put"
+    }
+    mesh = {"mesh_type": "sobol", "test_res": 16, "inner_res": 512, "outer_res": 16}
+    domains = {
+        "sol": [[(0.70, 1.30), (0.70, 1.30), (0.0, 0.9945)]],
+        "par": [[(0.70, 1.30), (0.70, 1.30), (0.0, 0.9945)]],
+        "full":  [(0.70, 1.30), (0.70, 1.30), (0.0, 0.9945)]
+    }
+    @property
+    def values(self):
+        sigma1, sigma2 = self.physics["sigma1"], self.physics["sigma2"]
+        def u_func(x): return [np.zeros_like(np.asarray(x[0]))]
+        def f_func(x):
+            S1, S2 = np.asarray(x[0]), np.asarray(x[1])
+            return [np.full_like(S1, sigma1) + 0.02*(S1-1), np.full_like(S2, sigma2) + 0.02*(S2-1)]
+        return {"u": u_func, "f": f_func}
