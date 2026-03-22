@@ -22,7 +22,8 @@ class Plotter():
         with open(os.path.join(self.path_log,"parameters.txt"), "r") as file_params:
             lines = file_params.readlines()
         problem = lines[2][10:].strip()
-        self.only_sol = problem in ["Regression", "Oscillator", "BlackScholes", "BlackScholesAmerican"]
+        self.only_sol = problem in ["Regression", "Oscillator", "BlackScholes", "BlackScholesAmerican",
+                                    "TwoAssetAmerican"]
 
         # Parse INIT section to get pre-training epochs for split loss plots
         self.split_epoch = None
@@ -601,6 +602,191 @@ class Plotter():
         ax.set_title(title)
         fig.tight_layout()
 
+    # ===================================================================
+    #  3D inverse problem (two-asset) — specialised visualisations
+    # ===================================================================
+
+    def __plot_par_recovery_scatter(self, x, par_ex, par_nn, par_std, channel, label):
+        """Two-panel plot for parameter recovery: prediction band + histogram."""
+        y_true = par_ex[:, channel]
+        y_pred = par_nn[:, channel]
+        y_err  = par_std[:, channel]
+        rel_err = np.mean((y_true - y_pred)**2) / np.mean(y_true**2) * 100
+        true_mean = float(np.mean(y_true))
+        pred_mean = float(np.mean(y_pred))
+        pred_std  = float(np.std(y_pred))
+
+        fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+
+        # Left panel: prediction ± std band along sorted test points
+        ax = axes[0]
+        sort_idx = np.argsort(y_true)
+        xs = np.arange(len(y_true))
+        y_t = y_true[sort_idx]
+        y_p = y_pred[sort_idx]
+        y_e = y_err[sort_idx]
+
+        ax.fill_between(xs, y_p - y_e, y_p + y_e,
+                        color='steelblue', alpha=0.25, label='Pred ± std')
+        ax.plot(xs, y_p, 'b-', lw=0.8, alpha=0.7, label=f'Predicted (mean={pred_mean:.4f})')
+        ax.plot(xs, y_t, 'r-', lw=1.5, label=f'True (mean={true_mean:.4f})')
+        ax.set_xlabel('Test point index (sorted)')
+        ax.set_ylabel(label)
+        ax.set_title(f'{label}: Prediction vs True  (rel. error {rel_err:.2f}%)')
+        ax.legend(fontsize=8)
+
+        # Right panel: prediction distribution histogram
+        ax2 = axes[1]
+        ax2.hist(y_pred, bins=30, density=False, color='steelblue',
+                 alpha=0.7, edgecolor='white', linewidth=0.5, label='BPINN predictions')
+        ax2.axvline(true_mean, color='red', lw=2.5, label=f'True mean={true_mean:.4f}')
+        ax2.axvline(pred_mean, color='blue', lw=2, linestyle='--', label=f'Pred mean={pred_mean:.4f}')
+        ax2.axvspan(pred_mean - pred_std, pred_mean + pred_std,
+                    color='steelblue', alpha=0.15, label=f'±1 std ({pred_std:.4f})')
+        ax2.set_xlabel(label); ax2.set_ylabel('Count')
+        ax2.set_title(f'{label} Distribution')
+        ax2.legend(fontsize=8)
+
+        fig.suptitle(f'{label}: Parameter Recovery', fontsize=13)
+        fig.tight_layout()
+
+    def __plot_par_global_histogram(self, par_ex, par_nn, par_std, labels, true_vals):
+        """
+        Global posterior histogram for each parameter channel.
+        Shows distribution of predicted values across all test points
+        vs the true constant value.
+        """
+        n_ch = par_nn.shape[1]
+        fig, axes = plt.subplots(1, n_ch, figsize=(6 * n_ch, 4.5))
+        if n_ch == 1: axes = [axes]
+        for ch in range(n_ch):
+            ax = axes[ch]
+            vals = par_nn[:, ch]
+            stds = par_std[:, ch]
+            ax.hist(vals, bins=30, density=True, color='steelblue',
+                    alpha=0.7, edgecolor='white', linewidth=0.5, label='BPINN predictions')
+            ax.axvline(true_vals[ch], color='red', lw=2.5, linestyle='-', label=f'True {labels[ch]}={true_vals[ch]:.3f}')
+            mean_val = np.mean(vals)
+            ax.axvline(mean_val, color='blue', lw=2, linestyle='--', label=f'Mean={mean_val:.4f}')
+            ax.axvspan(mean_val - np.mean(stds), mean_val + np.mean(stds),
+                       color='steelblue', alpha=0.15, label='Mean ±1 std')
+            ax.set_xlabel(labels[ch]); ax.set_ylabel('Density')
+            ax.set_title(f'Posterior of {labels[ch]}')
+            ax.legend(fontsize=8)
+        fig.suptitle('Parameter Recovery: Posterior Distribution', fontsize=13)
+        fig.tight_layout()
+
+    def __plot_par_heatmap_slices(self, x, par_ex, par_nn, par_std, channel, label,
+                                   n_slices=4):
+        """
+        For 3D input (S1, S2, t): fix t at several values, show 2D heatmaps
+        of Exact | Predicted | Error for one parameter channel.
+        """
+        t_unique = np.unique(np.round(x[:, 2], 6))
+        if len(t_unique) <= n_slices:
+            t_vals = t_unique
+        else:
+            idx = np.linspace(0, len(t_unique) - 1, n_slices, dtype=int)
+            t_vals = t_unique[idx]
+
+        n = len(t_vals)
+        fig, axes = plt.subplots(n, 3, figsize=(15, 4 * n), squeeze=False)
+        fig.suptitle(f'{label} at Fixed Time Slices', fontsize=14, y=1.01)
+
+        for i, t_val in enumerate(t_vals):
+            tol = (t_unique[1] - t_unique[0]) / 2.0 if len(t_unique) > 1 else 0.05
+            mask = np.abs(x[:, 2] - t_val) <= tol
+            if mask.sum() < 4: continue
+
+            s1 = x[mask, 0]; s2 = x[mask, 1]
+            z_ex   = par_ex[mask, channel]
+            z_pred = par_nn[mask, channel]
+            z_err  = np.abs(z_pred - z_ex)
+
+            s1g = np.linspace(s1.min(), s1.max(), 30)
+            s2g = np.linspace(s2.min(), s2.max(), 30)
+            S1G, S2G = np.meshgrid(s1g, s2g)
+            pts = np.column_stack([s1, s2])
+
+            vmin = min(z_ex.min(), z_pred.min()); vmax = max(z_ex.max(), z_pred.max())
+
+            for j, (z, ttl, cm) in enumerate([
+                (z_ex,   f'Exact {label}',     'RdBu'),
+                (z_pred, f'Predicted {label}',  'RdBu'),
+                (z_err,  f'|Error|',            'Reds')
+            ]):
+                ax = axes[i][j]
+                Z = griddata(pts, z, (S1G, S2G), method='cubic', fill_value=np.nan)
+                if j < 2:
+                    p = ax.pcolormesh(S1G, S2G, Z, cmap=cm, vmin=vmin, vmax=vmax, shading='auto')
+                else:
+                    p = ax.pcolormesh(S1G, S2G, Z, cmap=cm, shading='auto')
+                fig.colorbar(p, ax=ax)
+                ax.set_title(f'{ttl}  (t={t_val:.2f})')
+                ax.set_xlabel('S₁'); ax.set_ylabel('S₂')
+                ax.set_aspect('equal')
+
+        fig.tight_layout()
+
+    def __plot_sol_scatter_3d(self, sol_ex, sol_nn, sol_std):
+        """Predicted-vs-Exact scatter for V with error bars."""
+        y_true = sol_ex[:, 0]; y_pred = sol_nn[:, 0]; y_err = sol_std[:, 0]
+        lo = float(min(y_true.min(), y_pred.min())) * 0.95 - 0.005
+        hi = float(max(y_true.max(), y_pred.max())) * 1.05 + 0.005
+
+        fig, ax = plt.subplots(figsize=(6, 6))
+        ax.errorbar(y_true, y_pred, yerr=y_err,
+                    fmt='o', alpha=0.55, markersize=3, elinewidth=0.6, capsize=1.5,
+                    color='steelblue', ecolor='lightsteelblue', label='Prediction ± std')
+        ax.plot([lo, hi], [lo, hi], 'r--', lw=1.5, label='y = x')
+        ax.set_xlim(lo, hi); ax.set_ylim(lo, hi)
+        ax.set_xlabel('True V'); ax.set_ylabel('Predicted V')
+        rel_err = np.mean((y_true - y_pred)**2) / np.mean(y_true**2) * 100
+        ax.set_title(f'Option Price: Predicted vs Exact  (rel. MSE {rel_err:.2f}%)')
+        ax.legend(); ax.set_aspect('equal')
+
+    def __plot_par_sample_histograms_3d(self, x, par_ex, par_samples, par_nn, par_std,
+                                         channel, label, n_points=6):
+        """Posterior histograms at selected test points for one parameter channel."""
+        n_test = len(par_ex)
+        indices = np.linspace(0, n_test - 1, n_points, dtype=int)
+
+        n_cols = min(n_points, 3)
+        n_rows = (n_points + n_cols - 1) // n_cols
+        fig, axes = plt.subplots(n_rows, n_cols, figsize=(5 * n_cols, 3.5 * n_rows), squeeze=False)
+
+        for i, pt_idx in enumerate(indices):
+            ax = axes[i // n_cols][i % n_cols]
+            sample_vals = np.array([s[pt_idx, channel] for s in par_samples])
+
+            # Auto-select bin count; use counts (not density) for readability
+            n_bins = max(10, min(30, len(sample_vals) // 3))
+            ax.hist(sample_vals, bins=n_bins, density=False, color='steelblue',
+                    alpha=0.7, edgecolor='white', linewidth=0.5)
+
+            ex_val = par_ex[pt_idx, channel]
+            mean_val = par_nn[pt_idx, channel]
+            std_val = par_std[pt_idx, channel]
+            ax.axvline(ex_val, color='red', lw=2, label=f'True={ex_val:.4f}')
+            ax.axvline(mean_val, color='blue', lw=2, linestyle='--', label=f'Mean={mean_val:.4f}')
+            ax.axvspan(mean_val - std_val, mean_val + std_val,
+                       color='steelblue', alpha=0.15, label='±1 std')
+
+            # Widen x-axis to show true value in context
+            all_vals = np.concatenate([sample_vals, [ex_val]])
+            margin = max(np.ptp(all_vals) * 0.3, std_val * 3, 0.005)
+            ax.set_xlim(all_vals.min() - margin, all_vals.max() + margin)
+
+            s1, s2, t = x[pt_idx, 0], x[pt_idx, 1], x[pt_idx, 2]
+            ax.set_title(f'S₁={s1:.2f}, S₂={s2:.2f}, t={t:.2f}', fontsize=9)
+            ax.set_xlabel(label); ax.set_ylabel('Count')
+            if i == 0: ax.legend(fontsize=7)
+
+        for i in range(n_points, n_rows * n_cols):
+            axes[i // n_cols][i % n_cols].set_visible(False)
+        fig.suptitle(f'Posterior of {label} at Selected Points', fontsize=13)
+        fig.tight_layout()
+
     def plot_confidence(self, data, functions):
         """ Plots mean and standard deviation of solution and parametric field samples """
         if data["sol_ex"][0].shape[1] == 1:
@@ -639,6 +825,42 @@ class Plotter():
                 self.__save_plot(self.path_plot, 'u_confidence.png')
                 self.__plot_confidence_2D(x[1], f, 'f(x)', label=('x', 'f'), fit=data["par_ns"])
                 self.__save_plot(self.path_plot, 'f_confidence.png')
+
+        elif data["sol_ex"][0].shape[1] == 3:
+            # ── 3D input (S1, S2, t) — two-asset problems ──
+            x_sol = data["sol_ex"][0]       # (N, 3)
+            x_par = data["par_ex"][0]       # (N, 3)
+            sol_ex = data["sol_ex"][1]      # (N, 1)
+            par_ex = data["par_ex"][1]      # (N, n_out_par)
+            sol_nn = functions['sol_NN']
+            sol_std = functions['sol_std']
+            par_nn = functions['par_NN']
+            par_std = functions['par_std']
+
+            # 1. V: predicted vs exact scatter
+            self.__plot_sol_scatter_3d(sol_ex, sol_nn, sol_std)
+            self.__save_plot(self.path_plot, 'v_pred_vs_exact.png')
+
+            if self.only_sol:
+                return
+
+            # 2. σ₁, σ₂: predicted vs exact scatter (per channel)
+            n_par = par_nn.shape[1]
+            par_labels = [f'σ{i+1}' for i in range(n_par)]
+            for ch in range(n_par):
+                self.__plot_par_recovery_scatter(x_par, par_ex, par_nn, par_std, ch, par_labels[ch])
+                self.__save_plot(self.path_plot, f'par{ch+1}_pred_vs_exact.png')
+
+            # 3. Global posterior histograms for σ₁, σ₂
+            # Read true values from physics config if available, else use data mean
+            true_vals = [float(np.mean(par_ex[:, ch])) for ch in range(n_par)]
+            self.__plot_par_global_histogram(par_ex, par_nn, par_std, par_labels, true_vals)
+            self.__save_plot(self.path_plot, 'par_global_histograms.png')
+
+            # 4. σ heatmaps at fixed time slices (per channel)
+            for ch in range(n_par):
+                self.__plot_par_heatmap_slices(x_par, par_ex, par_nn, par_std, ch, par_labels[ch])
+                self.__save_plot(self.path_plot, f'par{ch+1}_heatmap_slices.png')
 
     def plot_nn_samples(self, data, functions, confidence=None):
         """ Plots all the samples of solution and parametric field """
@@ -737,6 +959,27 @@ class Plotter():
                         x_sol, data["sol_ex"][1], sol_conf[0], sol_conf[1],
                         title='V: Predicted vs Exact', ylabel='V')
                     self.__save_plot(self.path_plot, 'v_pred_vs_exact.png')
+
+        elif data["sol_ex"][0].shape[1] == 3:
+            # ── 3D input (S1, S2, t) — two-asset posterior samples ──
+            x_par = data["par_ex"][0]
+            par_ex = data["par_ex"][1]
+            par_samples = functions['par_samples']
+
+            if self.only_sol or len(par_samples) == 0 or confidence is None:
+                return
+
+            par_nn  = confidence['par_NN']
+            par_std = confidence['par_std']
+            n_par = par_nn.shape[1]
+            par_labels = [f'σ{i+1}' for i in range(n_par)]
+
+            # Posterior histograms at selected points (per channel)
+            for ch in range(n_par):
+                self.__plot_par_sample_histograms_3d(
+                    x_par, par_ex, par_samples, par_nn, par_std,
+                    ch, par_labels[ch], n_points=6)
+                self.__save_plot(self.path_plot, f'par{ch+1}_posterior_histograms.png')
 
     def plot_losses(self, losses):
         """ Generates the plots of MSE and log-likelihood """
