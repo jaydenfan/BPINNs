@@ -1,7 +1,7 @@
 {
 	"general":{
-		"problem"  : "TwoAssetAmerican",
-		"case_name": "basket2d",
+		"problem"  : "TwoAssetExchange",
+		"case_name": "exchange2d",
 		"init"     : "",
 		"method"   : "ADAM"
 	},

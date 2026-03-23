@@ -1,7 +1,7 @@
 {
 	"general":{
-		"problem"  : "TwoAssetAmericanInv",
-		"case_name": "basket2dinv",
+		"problem"  : "TwoAssetExchangeInv",
+		"case_name": "exchange2dinv",
 		"init"     : "ADAM",
 		"method"   : "HMC"
 	},
@@ -53,7 +53,7 @@
 		"random_seed": 42,
 		"debug_flag" : "False",
 		"save_flag"  : "True",
-		"gen_flag"   : "False"
+		"gen_flag"   : "True"
 	},
 
 	"ADAM_0":{
@@ -68,7 +68,7 @@
 	},
 
 	"HMC":{
-		"epochs"  : 200,
+		"epochs"  : 2000,
 		"burn_in" : 0,
 		"HMC_skip": 5,
 		"HMC_L"   : 10,

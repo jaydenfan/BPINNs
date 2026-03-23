@@ -100,19 +100,19 @@ class BlackScholes1D_AmericanForward(BlackScholes):
 
 
 @dataclass
-class BlackScholes2D_AmericanForward(BlackScholes):
+class BlackScholes2D_ExchangeForward(BlackScholes):
     """
-    Two-asset American option forward problem template.
+    Two-asset American exchange option forward problem template.
 
     Input:  (S1, S2, t) - two asset prices and calendar time
-    Output: V           - basket option price (hard-constrained V >= payoff)
+    Output: V           - exchange option price (hard-constrained V >= payoff)
     No parameter field (σ₁, σ₂ are known constants)
     """
-    problem  = "TwoAssetAmerican"
+    problem  = "TwoAssetExchange"
     inv_flag = False
     phys_dom = {
         "n_input":   3,   # S1, S2, t
-        "n_out_sol": 1,   # V (basket option price)
+        "n_out_sol": 1,   # V (exchange option price)
         "n_out_par": 0    # no unknown parameter field
     }
     comp_dom = {
@@ -123,15 +123,15 @@ class BlackScholes2D_AmericanForward(BlackScholes):
 
 
 @dataclass
-class BlackScholes2D_AmericanInverse(BlackScholes):
+class BlackScholes2D_ExchangeInverse(BlackScholes):
     """
-    Two-asset American option inverse problem template.
+    Two-asset American exchange option inverse problem template.
 
     Input:  (S1, S2, t) - two asset prices and calendar time
-    Output: V           - basket option price
+    Output: V           - exchange option price
     Parameter field: (σ₁(S1,S2,t), σ₂(S1,S2,t)) - volatility surfaces
     """
-    problem  = "TwoAssetAmericanInv"
+    problem  = "TwoAssetExchangeInv"
     inv_flag = True
     phys_dom = {
         "n_input":   3,   # S1, S2, t

@@ -23,7 +23,7 @@ class Plotter():
             lines = file_params.readlines()
         problem = lines[2][10:].strip()
         self.only_sol = problem in ["Regression", "Oscillator", "BlackScholes", "BlackScholesAmerican",
-                                    "TwoAssetAmerican"]
+                                    "TwoAssetExchange"]
 
         # Parse INIT section to get pre-training epochs for split loss plots
         self.split_epoch = None

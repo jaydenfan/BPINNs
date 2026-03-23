@@ -1,6 +1,6 @@
 {
 	"general":{
-		"problem"  : "TwoAssetAmerican",
+		"problem"  : "TwoAssetExchange",
 		"case_name": "realmarket",
 		"init"     : "ADAM",
 		"method"   : "HMC"

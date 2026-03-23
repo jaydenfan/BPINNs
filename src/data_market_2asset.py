@@ -2,8 +2,10 @@
 data_market_2asset.py
 
 Fetch real market data for two Chinese indices (CSI 300 + SSE 50) from Tushare,
-compute realised volatilities and correlation, then generate two-asset basket
-American put option training data for BPINNs forward and inverse problems.
+compute realised volatilities and correlation, then generate two-asset American
+exchange option training data for BPINNs forward and inverse problems.
+
+Payoff: max(S₁ - S₂, 0)
 
 Usage:
     python src/data_market_2asset.py
@@ -137,15 +139,13 @@ def compute_statistics(df, window=60):
 #  3.  Generate option training data
 # =====================================================================
 
-def _mc_two_asset_american(S1, S2, K, T, t, r, sigma1, sigma2, rho,
-                            option_type="put", n_paths=30000, n_steps=40, seed=42):
-    """LSM Monte Carlo for two-asset basket American option (same as config)."""
+def _mc_two_asset_exchange(S1, S2, T, t, r, sigma1, sigma2, rho,
+                            n_paths=30000, n_steps=40, seed=42):
+    """LSM Monte Carlo for two-asset American exchange option.
+    Payoff: max(S₁ - S₂, 0)."""
     tau = T - t
     if tau <= 1e-10:
-        A = (S1 + S2) / 2.0
-        if option_type == "put":
-            return float(max(K - A, 0.0))
-        return float(max(A - K, 0.0))
+        return float(max(S1 - S2, 0.0))
 
     rng = np.random.default_rng(seed)
     dt = tau / n_steps
@@ -168,11 +168,7 @@ def _mc_two_asset_american(S1, S2, K, T, t, r, sigma1, sigma2, rho,
         path1[i + 1] = path1[i] * np.exp(drift1 + vol1 * dW[i, :, 0])
         path2[i + 1] = path2[i] * np.exp(drift2 + vol2 * dW[i, :, 1])
 
-    basket = (path1 + path2) / 2.0
-    if option_type == "put":
-        payoff = np.maximum(K - basket, 0.0)
-    else:
-        payoff = np.maximum(basket - K, 0.0)
+    payoff = np.maximum(path1 - path2, 0.0)
 
     cash_flow = payoff[-1].copy()
     for step in range(n_steps - 1, 0, -1):
@@ -180,8 +176,8 @@ def _mc_two_asset_american(S1, S2, K, T, t, r, sigma1, sigma2, rho,
         itm = payoff[step] > 0
         if itm.sum() < 10:
             continue
-        A_itm = basket[step, itm]
-        X = np.column_stack([np.ones(itm.sum()), A_itm, A_itm**2,
+        spread_itm = path1[step, itm] - path2[step, itm]
+        X = np.column_stack([np.ones(itm.sum()), spread_itm, spread_itm**2,
                              path1[step, itm], path2[step, itm]])
         y = cash_flow[itm]
         coef, *_ = np.linalg.lstsq(X, y, rcond=None)
@@ -193,10 +189,11 @@ def _mc_two_asset_american(S1, S2, K, T, t, r, sigma1, sigma2, rho,
 
 
 def generate_training_data(stats, n_inner=512, n_test=4096, n_bnd=96,
-                            option_type='put', noise_sol=0.01, noise_par=0.02):
+                            noise_sol=0.01, noise_par=0.02):
     """
-    Generate basket option prices on a Sobol grid in moneyness space.
+    Generate exchange option prices on a Sobol grid in moneyness space.
 
+    Payoff: max(S₁ - S₂, 0)
     Moneyness: m_i = S_i / S_i(0),  so m=1 is at-the-money.
     Domain: m1 ∈ [0.7, 1.3],  m2 ∈ [0.7, 1.3],  t ∈ [0, T]
 
@@ -204,9 +201,8 @@ def generate_training_data(stats, n_inner=512, n_test=4096, n_bnd=96,
     """
     sigma1, sigma2 = stats['sigma1'], stats['sigma2']
     rho, r, T = stats['rho'], stats['r'], stats['T']
-    K = 1.0   # moneyness formulation
 
-    print(f"\n  Generating basket {option_type} option prices (LSM MC)...")
+    print(f"\n  Generating exchange option prices (LSM MC)...")
     print(f"    Domain: m1,m2 ∈ [0.7, 1.3], t ∈ [0, {T:.3f}]")
     print(f"    sigma1={sigma1}, sigma2={sigma2}, rho={rho}, r={r}")
 
@@ -230,12 +226,8 @@ def generate_training_data(stats, n_inner=512, n_test=4096, n_bnd=96,
     pts_bnd[:, 1] = pts_bnd[:, 1] * 0.6 + 0.7
     t_bnd = np.full((n_bnd, 1), T)   # at maturity
     dom_bnd = np.hstack([pts_bnd, t_bnd]).astype(np.float64)
-    # Payoff at maturity
-    basket_bnd = (dom_bnd[:, 0] + dom_bnd[:, 1]) / 2.0
-    if option_type == 'put':
-        sol_bnd = np.maximum(K - basket_bnd, 0.0).reshape(-1, 1)
-    else:
-        sol_bnd = np.maximum(basket_bnd - K, 0.0).reshape(-1, 1)
+    # Exchange option payoff at maturity: max(S1 - S2, 0)
+    sol_bnd = np.maximum(dom_bnd[:, 0] - dom_bnd[:, 1], 0.0).reshape(-1, 1)
 
     # ── Price options (slow: ~1 min per 512 points) ──────────────────
     def price_grid(dom, label):
@@ -243,10 +235,9 @@ def generate_training_data(stats, n_inner=512, n_test=4096, n_bnd=96,
         prices = np.empty(n)
         print(f"    Pricing {label} ({n} points) ...", end='', flush=True)
         for i in range(n):
-            prices[i] = _mc_two_asset_american(
-                dom[i, 0], dom[i, 1], K, T, dom[i, 2],
+            prices[i] = _mc_two_asset_exchange(
+                dom[i, 0], dom[i, 1], T, dom[i, 2],
                 r, sigma1, sigma2, rho,
-                option_type=option_type,
                 n_paths=20000, n_steps=40,
                 seed=42 + i
             )
@@ -327,7 +318,6 @@ def main():
                         help='Which problem to generate data for')
     parser.add_argument('--n_inner', type=int, default=512, help='Inner grid points')
     parser.add_argument('--n_test',  type=int, default=4096, help='Test grid points')
-    parser.add_argument('--option_type', default='put', choices=['put', 'call'])
     args = parser.parse_args()
 
     print("=" * 70)
@@ -344,23 +334,22 @@ def main():
     stats = compute_statistics(df)
 
     # Step 3: Generate option prices
-    print("\n[Step 3] Generating basket option training data ...")
+    print("\n[Step 3] Generating exchange option training data ...")
     data, stats = generate_training_data(
         stats,
         n_inner=args.n_inner,
         n_test=args.n_test,
-        option_type=args.option_type
     )
 
     # Step 4: Save
     print("\n[Step 4] Saving data ...")
 
     if args.problem in ('forward', 'both'):
-        save_data(data, stats, 'TwoAssetAmerican', 'TwoAsset_RealMarket')
+        save_data(data, stats, 'TwoAssetExchange', 'TwoAsset_RealMarketExchange')
         print(f"\n  Forward problem data saved.")
 
     if args.problem in ('inverse', 'both'):
-        save_data(data, stats, 'TwoAssetAmericanInv', 'TwoAsset_RealMarketInv')
+        save_data(data, stats, 'TwoAssetExchangeInv', 'TwoAsset_RealMarketExchangeInv')
         print(f"\n  Inverse problem data saved.")
 
     # Print summary
@@ -375,7 +364,7 @@ def main():
     print(f"  ρ:            {stats['rho']}")
     print(f"  r:            {stats['r']}")
     print(f"  T (years):    {stats['T']}")
-    print(f"  Option:       Basket {args.option_type}")
+    print(f"  Option:       Exchange (max(S₁-S₂, 0))")
     print(f"  Train points: {args.n_inner}")
     print(f"  Test  points: {args.n_test}")
     print("=" * 70)
@@ -388,9 +377,7 @@ def main():
       "sigma2": {stats['sigma2']},
       "rho":    {stats['rho']},
       "r":      {stats['r']},
-      "K":      1.0,
-      "T":      {stats['T']},
-      "option_type": "{args.option_type}"
+      "T":      {stats['T']}
   }}
 """)
 

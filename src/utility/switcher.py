@@ -37,15 +37,15 @@ def switch_dataset(problem, case_name):
                 case "americanput":  return data.BlackScholes_AmericanPut()
                 case "americanreal": return data.BlackScholes_AmericanCall_Real()
                 case _ :  raise Exception("This case test does not exist!")
-        case "TwoAssetAmerican":
+        case "TwoAssetExchange":
             match case_name:
-                case "basket2d":    return data.TwoAsset_AmericanPut()
-                case "realmarket":  return data.TwoAsset_RealMarket()
+                case "exchange2d":  return data.TwoAsset_ExchangeCall()
+                case "realmarket":  return data.TwoAsset_RealMarketExchange()
                 case _ :  raise Exception("This case test does not exist!")
-        case "TwoAssetAmericanInv":
+        case "TwoAssetExchangeInv":
             match case_name:
-                case "basket2dinv":    return data.TwoAsset_AmericanPutInv()
-                case "realmarketinv": return data.TwoAsset_RealMarketInv()
+                case "exchange2dinv":  return data.TwoAsset_ExchangeCallInv()
+                case "realmarketinv": return data.TwoAsset_RealMarketExchangeInv()
                 case _ :  raise Exception("This case test does not exist!")
         case _ : raise Exception(f"This dataset configuration does not exist: {problem}")
 
@@ -58,8 +58,8 @@ def switch_equation(equation):
         case "BlackScholes":    return eq.BlackScholes
         case "BlackScholesInv": return eq.BlackScholesInverse
         case "BlackScholesAmerican": return eq.BlackScholesAmericanForward
-        case "TwoAssetAmerican":    return eq.TwoAssetAmericanForward
-        case "TwoAssetAmericanInv": return eq.TwoAssetAmericanInverse
+        case "TwoAssetExchange":    return eq.TwoAssetExchangeForward
+        case "TwoAssetExchangeInv": return eq.TwoAssetExchangeInverse
         case _ : raise Exception(f"This equation does not exist: {equation}")
 
 def switch_configuration(name, test_mode=False):

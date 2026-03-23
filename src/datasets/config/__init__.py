@@ -5,5 +5,5 @@ from .blackscholes import (BlackScholes_EuroCall, BlackScholes_EuroCall_Sparse,
                            BlackScholes_VolCalib, BlackScholes_LocalVol,
                            BlackScholes_RealMarket, BlackScholes_AmericanPut,
                            BlackScholes_AmericanCall_Real,
-                           TwoAsset_AmericanPut, TwoAsset_AmericanPutInv,
-                           TwoAsset_RealMarket, TwoAsset_RealMarketInv)
+                           TwoAsset_ExchangeCall, TwoAsset_ExchangeCallInv,
+                           TwoAsset_RealMarketExchange, TwoAsset_RealMarketExchangeInv)

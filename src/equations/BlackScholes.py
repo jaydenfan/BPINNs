@@ -382,22 +382,22 @@ class BlackScholesInverse(Equation):
         return penalty
 
 
-class TwoAssetAmericanForward(Equation):
+class TwoAssetExchangeForward(Equation):
     """
-    Two-asset American option forward problem (σ₁, σ₂, ρ, r are known constants).
+    Two-asset American exchange option forward problem (σ₁, σ₂, ρ, r are known constants).
 
-    Free-boundary PDE (LCP formulation) for basket put option:
+    Free-boundary PDE (LCP formulation) for exchange option:
         ∂V/∂t + ½σ₁²S₁²∂²V/∂S₁² + ½σ₂²S₂²∂²V/∂S₂²
                + ρσ₁σ₂S₁S₂∂²V/∂S₁∂S₂
                + rS₁∂V/∂S₁ + rS₂∂V/∂S₂ - rV ≤ 0
-        V(S₁,S₂,t) ≥ payoff(S₁,S₂)
+        V(S₁,S₂,t) ≥ max(S₁ - S₂, 0)
 
     Hard constraint via output transform:
         V_norm = payoff_norm(S₁,S₂) + softplus(ũ)
     enforces V ≥ payoff everywhere analytically.
 
     Input:  inputs[:,0]=S₁, inputs[:,1]=S₂, inputs[:,2]=t
-    Output: V_norm (normalized basket option price)
+    Output: V_norm (normalized exchange option price)
     """
 
     def __init__(self, par):
@@ -407,8 +407,6 @@ class TwoAssetAmericanForward(Equation):
         self.phys["sigma2"]      = p["sigma2"]
         self.phys["rho"]         = p["rho"]
         self.phys["r"]           = p["r"]
-        self.K                   = p.get("K", 1.0)
-        self.option_type         = p.get("option_type", "put")
 
     @property
     def norm_coeff(self):
@@ -421,18 +419,12 @@ class TwoAssetAmericanForward(Equation):
 
     def _payoff_norm(self, S1, S2):
         """
-        Basket payoff in normalized V-space.
-          put:  max(K - (S1+S2)/2, 0)
-          call: max((S1+S2)/2 - K, 0)
+        Exchange option payoff in normalized V-space.
+          payoff = max(S₁ - S₂, 0)
         """
-        K      = tf.cast(self.K,              tf.float32)
         V_std  = tf.cast(self.norm["V_std"],  tf.float32)
         V_mean = tf.cast(self.norm["V_mean"], tf.float32)
-        basket = (S1 + S2) / 2.0
-        if self.option_type == "put":
-            payoff_phys = tf.maximum(K - basket, 0.0)
-        else:
-            payoff_phys = tf.maximum(basket - K, 0.0)
+        payoff_phys = tf.maximum(S1 - S2, 0.0)
         return (payoff_phys - V_mean) / tf.maximum(V_std, 1e-8)
 
     def transform_output(self, u_tilde, inputs):
@@ -500,10 +492,10 @@ class TwoAssetAmericanForward(Equation):
         return LV_norm * slack
 
 
-class TwoAssetAmericanInverse(Equation):
+class TwoAssetExchangeInverse(Equation):
     """
-    Two-asset American option inverse problem.
-    Known: r, option prices V (with noise).
+    Two-asset American exchange option inverse problem.
+    Known: r, ρ, option prices V (with noise).
     Unknown: σ₁(S₁,S₂,t), σ₂(S₁,S₂,t) — local volatility surfaces.
 
     Network outputs: [V, σ₁, σ₂]   (n_out_sol=1, n_out_par=2)
@@ -522,8 +514,6 @@ class TwoAssetAmericanInverse(Equation):
         p = par.physics
         self.phys["r"]           = p["r"]
         self.phys["rho"]         = p["rho"]
-        self.K                   = p.get("K", 1.0)
-        self.option_type         = p.get("option_type", "put")
 
     @property
     def norm_coeff(self):

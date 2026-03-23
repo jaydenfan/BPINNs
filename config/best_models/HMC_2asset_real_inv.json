@@ -1,6 +1,6 @@
 {
 	"general":{
-		"problem"  : "TwoAssetAmericanInv",
+		"problem"  : "TwoAssetExchangeInv",
 		"case_name": "realmarketinv",
 		"init"     : "ADAM",
 		"method"   : "HMC"
@@ -68,11 +68,11 @@
 	},
 
 	"HMC":{
-		"epochs"  : 200,
+		"epochs"  : 2000,
 		"burn_in" : 0,
 		"HMC_skip": 5,
 		"HMC_L"   : 10,
-		"HMC_dt"  : 0.012,
+		"HMC_dt"  : 0.010,
 		"HMC_eta" : 0.001,
 		"temperature": 10000
 	}
